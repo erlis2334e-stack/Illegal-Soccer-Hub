@@ -33,11 +33,15 @@ if type(source) ~= "string" or #source < 1000 then
     return
 end
 status("2/4: descarga correcta (" .. #source .. " caracteres). Comprobando sintaxis...")
-local compileOk, chunk = pcall(function()
+local compileOk, chunk, compileErr = pcall(function()
     return loadstring(source)
 end)
-if not compileOk or type(chunk) ~= "function" then
-    status("ERROR DE COMPILACION:\n" .. tostring(chunk))
+if not compileOk then
+    status("ERROR AL LLAMAR loadstring:\n" .. tostring(chunk))
+    return
+end
+if type(chunk) ~= "function" then
+    status("ERROR DE COMPILACION:\n" .. tostring(compileErr or chunk or "Delta devolvio nil sin detalle"))
     return
 end
 status("3/4: sintaxis correcta. Ejecutando el hub...")
