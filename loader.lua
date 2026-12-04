@@ -87,7 +87,8 @@ if not runOk then
     return
 end
 
-setStatus("4/4 - El archivo principal finalizo sin error no controlado. Si no aparece el menu, revisa el diagnostico interno.")
-task.delay(20, function()
-    pcall(function() if gui and gui.Parent then gui:Destroy() end end)
+-- La carga termino correctamente: quitar el panel para no tapar el juego.
+pcall(function()
+    if gui and gui.Parent then gui:Destroy() end
 end)
+gui, label = nil, nil
