@@ -14,7 +14,7 @@ local function __EzeStage(message, isError)
 			__ezeGui.DisplayOrder = 999999
 			__ezeGui.Parent = pg
 			local frame = Instance.new("Frame")
-			frame.Size = UDim2.new(0.9, 0, 0, 76)
+			frame.Size = UDim2.new(0.92, 0, 0, 176)
 			frame.Position = UDim2.new(0.05, 0, 0.08, 0)
 			frame.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
 			frame.BorderSizePixel = 0
@@ -30,6 +30,7 @@ local function __EzeStage(message, isError)
 			__ezeLabel.TextSize = 14
 			__ezeLabel.Font = Enum.Font.Gotham
 			__ezeLabel.TextWrapped = true
+			__ezeLabel.TextYAlignment = Enum.TextYAlignment.Top
 			__ezeLabel.TextXAlignment = Enum.TextXAlignment.Left
 			__ezeLabel.Parent = frame
 		end
@@ -140,10 +141,22 @@ local S = {
 }
 G.EzeIS = S
 local function alive() return G.EzeIS == S end
+local function traceError(err)
+	local message = tostring(err)
+	local dbg = debug
+	if type(dbg) == "table" and type(dbg.traceback) == "function" then
+		return dbg.traceback(message, 2)
+	end
+	return message
+end
 local function conn(c) table.insert(S.conns, c) return c end
 local function patch(tbl, key, make)
+	assert(type(tbl) == "table", "No se puede aplicar hook: el modulo " .. tostring(key) .. " no es una tabla")
 	local orig = tbl[key]
-	tbl[key] = make(orig)
+	assert(type(orig) == "function", "No existe el metodo requerido para hook: " .. tostring(key))
+	local replacement = make(orig)
+	assert(type(replacement) == "function", "El hook de " .. tostring(key) .. " no devolvio una funcion")
+	tbl[key] = replacement
 	table.insert(S.restore, function() tbl[key] = orig end)
 end
 
@@ -602,7 +615,11 @@ local function hookCharge()
 end
 task.spawn(function()
 	while alive() and not S.chargeHooked do
-		S.chargeHooked = hookCharge()
+		local ok, result = xpcall(hookCharge, traceError)
+		if not ok then
+			__EzeStage("Error en hookCharge (funciones internas del juego):\n" .. tostring(result), true)
+		end
+		S.chargeHooked = ok and result == true
 		if not S.chargeHooked then task.wait(3) end
 	end
 end)
@@ -1115,8 +1132,8 @@ table.insert(S.restore, function() alToggle(false) end)
 -- PLANIFICADOR ÚNICO
 -- ==========================================================
 local tasks = {}
-local function every(dt, fn)
-	local t = { dt = dt, next = 0, fn = fn }
+local function every(dt, fn, name)
+	local t = { dt = dt, next = 0, fn = fn, name = name or "tarea programada", lastError = nil }
 	table.insert(tasks, t)
 	return t
 end
@@ -1128,7 +1145,11 @@ local function heartbeat(dt)
 	for _, t in ipairs(tasks) do
 		if now >= t.next then
 			t.next = now + t.dt
-			pcall(t.fn)
+			local ok, err = xpcall(t.fn, traceError)
+			if not ok and t.lastError ~= tostring(err) then
+				t.lastError = tostring(err)
+				__EzeStage("Error en " .. t.name .. ":\n" .. t.lastError, true)
+			end
 		end
 	end
 end
@@ -1144,9 +1165,9 @@ local gkTask = every(0.05, function()
 	else
 		gkTask.dt = 0.04
 	end
-end)
-every(0.05, function() if cfg.autoDribble then tryDribble(nil) end end)
-every(1, function() if cfg.reach then reachTick() end end)
+end, "Auto GK")
+every(0.05, function() if cfg.autoDribble then tryDribble(nil) end end, "Auto Dribble")
+every(1, function() if cfg.reach then reachTick() end end, "Reach")
 
 conn(RS.Remotes.Characters.MovementCorrection.OnClientEvent:Connect(function()
 	S.corrections += 1
@@ -1157,11 +1178,16 @@ end))
 -- INTERFAZ
 -- ==========================================================
 __EzeStage("Descargando biblioteca de interfaz...")
-local __uiSource = game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/lib/eze_ui.lua")
-assert(type(__uiSource) == "string" and #__uiSource > 1000, "La biblioteca de interfaz llegó vacía")
-local __uiChunk, __uiCompileError = loadstring(__uiSource)
-assert(type(__uiChunk) == "function", "No se pudo compilar eze_ui.lua: " .. tostring(__uiCompileError))
-local Library = __uiChunk()
+local __uiDownloadOk, __uiSource = pcall(function()
+	return game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/lib/eze_ui.lua")
+end)
+assert(__uiDownloadOk, "No se pudo descargar eze_ui.lua: " .. tostring(__uiSource))
+assert(type(__uiSource) == "string" and #__uiSource > 1000, "La biblioteca de interfaz llegó vacía o incompleta")
+local __uiCompileOk, __uiChunk, __uiCompileError = pcall(loadstring, __uiSource)
+assert(__uiCompileOk, "Falló la llamada a loadstring para eze_ui.lua: " .. tostring(__uiChunk))
+assert(type(__uiChunk) == "function", "No se pudo compilar eze_ui.lua: " .. tostring(__uiCompileError or __uiChunk or "sin detalle del ejecutor"))
+local __uiRunOk, Library = xpcall(__uiChunk, traceError)
+assert(__uiRunOk, "Falló la inicialización de eze_ui.lua: " .. tostring(Library))
 assert(type(Library) == "table" and type(Library.window) == "function", "eze_ui.lua no devolvió una biblioteca válida")
 if not alive() then pcall(function() Library:Unload() end) return end
 S.lib = Library
@@ -1306,7 +1332,7 @@ cfs:Button({ name = "Restablecer valores", Callback = function()
 	alToggle(false)
 	if cfg.antiLag then alToggle(true) end
 	Library:create_notification({ name = "Valores restablecidos, reabre la interfaz", duration = 4 })
-end)
+end })
 cfs:Button({ name = "Descargar script", Callback = function() S.Unload() end })
 
 function S.Unload()
@@ -1314,7 +1340,7 @@ function S.Unload()
 	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
 	alToggle(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
-	for _, r in ipairs(S.restore) do pcall(r) end
+	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
 	pcall(function() Library:Unload() end)
 end
 
@@ -1326,7 +1352,7 @@ task.delay(8, function() pcall(function() if __ezeGui then __ezeGui:Destroy() en
 end
 
 local __ezeOk, __ezeErr = xpcall(__EzeBoot, function(err)
-	return debug and debug.traceback and debug.traceback(tostring(err), 2) or tostring(err)
+	return traceError(err)
 end)
 
 if not __ezeOk then
