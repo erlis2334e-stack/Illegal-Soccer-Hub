@@ -1125,14 +1125,29 @@ local STYLE = { ["Into Corner"] = "Hacia la esquina", ["Around Post"] = "Alreded
 local MODE = { ["Auto"] = "Automática (esquina)", ["Left"] = "Izquierda", ["Right"] = "Derecha", ["Random"] = "Aleatoria" }
 local function rev(map) local r = {} for k, v in pairs(map) do r[v] = k end return r end
 local CORNER_R, HEIGHT_R, STYLE_R, MODE_R = rev(CORNER), rev(HEIGHT), rev(STYLE), rev(MODE)
+
+-- Migra valores traducidos guardados por versiones anteriores.
+cfg.corner = CORNER_R[cfg.corner] or (CORNER[cfg.corner] and cfg.corner) or DEFAULTS.corner
+cfg.height = HEIGHT_R[cfg.height] or (HEIGHT[cfg.height] and cfg.height) or DEFAULTS.height
+cfg.curveStyle = STYLE_R[cfg.curveStyle] or (STYLE[cfg.curveStyle] and cfg.curveStyle) or DEFAULTS.curveStyle
+cfg.curveMode = MODE_R[cfg.curveMode] or (MODE[cfg.curveMode] and cfg.curveMode) or DEFAULTS.curveMode
+
 local function dropFor(map)
 	local list = {}
 	for _, v in pairs(map) do table.insert(list, v) end
 	table.sort(list)
 	return list
 end
-local function mapDrop(sec, name, items, current, key)
-	sec:Dropdown({ name = name, items = items, default = current, Callback = function(v) cfg[key] = v saveCfg() end })
+local function mapDrop(sec, name, items, current, key, reverseMap)
+	sec:Dropdown({
+		name = name,
+		items = items,
+		default = current,
+		Callback = function(v)
+			cfg[key] = reverseMap and reverseMap[v] or v
+			saveCfg()
+		end,
+	})
 end
 
 local win = Library:window({ name = "Eze Hub" })
@@ -1140,8 +1155,8 @@ local win = Library:window({ name = "Eze Hub" })
 local asist = win:Tab({ name = "Asistencia", icon = "lucide:crosshair" })
 local sa = asist:Section({ name = "Puntería", side = "left" })
 toggle(sa, "Aim silencioso", "silentAim")
-mapDrop(sa, "Esquina", dropFor(CORNER), CORNER[cfg.corner], "corner")
-mapDrop(sa, "Altura", dropFor(HEIGHT), HEIGHT[cfg.height], "height")
+mapDrop(sa, "Esquina", dropFor(CORNER), CORNER[cfg.corner], "corner", CORNER_R)
+mapDrop(sa, "Altura", dropFor(HEIGHT), HEIGHT[cfg.height], "height", HEIGHT_R)
 sa:Slider({ name = "Margen interior de la esquina", min = 1, max = 8, default = cfg.inset, decimals = 1, Callback = setCfg("inset") })
 sa:Label({ name = "Los tiros van a una esquina de la portería que miras, apuntes donde apuntes." })
 toggle(sa, "Aimbot de portería (cámara)", "aimbot")
@@ -1174,8 +1189,8 @@ local cv = win:Tab({ name = "Curvas", icon = "lucide:wind" })
 local cvs = cv:Section({ name = "Curva del balón", side = "left" })
 toggle(cvs, "Curva hacia las esquinas", "curve")
 cvs:Slider({ name = "Intensidad", min = 0.1, max = 1, default = cfg.curveAmount, decimals = 2, Callback = setCfg("curveAmount") })
-mapDrop(cvs, "Estilo", dropFor(STYLE), STYLE[cfg.curveStyle], "curveStyle")
-mapDrop(cvs, "Dirección", dropFor(MODE), MODE[cfg.curveMode], "curveMode")
+mapDrop(cvs, "Estilo", dropFor(STYLE), STYLE[cfg.curveStyle], "curveStyle", STYLE_R)
+mapDrop(cvs, "Dirección", dropFor(MODE), MODE[cfg.curveMode], "curveMode", MODE_R)
 cvs:Label({ name = "Funciona sola: no necesita Aim silencioso ni Aimbot." })
 liveLabel(cvs, function() return "Último tiro: " .. S.lastShot end)
 liveLabel(cvs, function() return "Tiros con asistencia: " .. S.aimed end)
