@@ -1,3 +1,5 @@
+-- Eze Hub · Arranque protegido: muestra errores en pantalla en vez de fallar en silencio.
+local function __EzeBoot()
 -- Eze Hub · Illegal Soccer · v1.1.0
 -- Archivo principal. Se actualiza aquí; el loader no se toca.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
@@ -1130,7 +1132,7 @@ local function dropFor(map)
 	return list
 end
 local function mapDrop(sec, name, items, current, key)
-	sec:Dropdown({ name = name, items = items, default = items[current], Callback = function(v) cfg[key] = v saveCfg() end })
+	sec:Dropdown({ name = name, items = items, default = current, Callback = function(v) cfg[key] = v saveCfg() end })
 end
 
 local win = Library:window({ name = "Eze Hub" })
@@ -1232,3 +1234,58 @@ end
 applyStamina()
 setGuard()
 Library:create_notification({ name = "Eze Hub cargado - Control derecho para la interfaz", duration = 4 })
+end
+
+local __ezeOk, __ezeErr = xpcall(__EzeBoot, function(err)
+	return tostring(err)
+end)
+
+if not __ezeOk then
+	pcall(function()
+		local Players = game:GetService("Players")
+		local parent
+		if type(gethui) == "function" then
+			local ok, result = pcall(gethui)
+			if ok then parent = result end
+		end
+		if not parent then
+			local ok, result = pcall(function() return game:GetService("CoreGui") end)
+			if ok then parent = result end
+		end
+		if not parent then parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
+		local old = parent:FindFirstChild("EzeHubError")
+		if old then old:Destroy() end
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "EzeHubError"
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 999999
+		gui.Parent = parent
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.new(0.82, 0, 0, 190)
+		frame.Position = UDim2.new(0.09, 0, 0.12, 0)
+		frame.BackgroundColor3 = Color3.fromRGB(24, 27, 35)
+		frame.BorderSizePixel = 0
+		frame.Parent = gui
+		local title = Instance.new("TextLabel")
+		title.Size = UDim2.new(1, -20, 0, 32)
+		title.Position = UDim2.fromOffset(10, 6)
+		title.BackgroundTransparency = 1
+		title.Text = "EZE HUB — ERROR DE INICIO"
+		title.TextColor3 = Color3.fromRGB(255, 105, 105)
+		title.TextSize = 17
+		title.Font = Enum.Font.GothamBold
+		title.Parent = frame
+		local body = Instance.new("TextLabel")
+		body.Size = UDim2.new(1, -20, 1, -48)
+		body.Position = UDim2.fromOffset(10, 40)
+		body.BackgroundTransparency = 1
+		body.Text = tostring(__ezeErr):sub(1, 3500)
+		body.TextColor3 = Color3.fromRGB(240, 240, 240)
+		body.TextSize = 13
+		body.Font = Enum.Font.Code
+		body.TextWrapped = true
+		body.TextXAlignment = Enum.TextXAlignment.Left
+		body.TextYAlignment = Enum.TextYAlignment.Top
+		body.Parent = frame
+	end)
+end
