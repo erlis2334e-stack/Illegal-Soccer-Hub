@@ -51,7 +51,8 @@ local G = getgenv()
 local TOKEN = {}
 G.EzeISToken = TOKEN
 if G.EzeIS and G.EzeIS.Unload then pcall(G.EzeIS.Unload) end
-__EzeStage("Esperando a que Roblox termine de cargar...")\nif not game:IsLoaded() then game.Loaded:Wait() end
+__EzeStage("Esperando a que Roblox termine de cargar...")
+if not game:IsLoaded() then game.Loaded:Wait() end
 if G.EzeISToken ~= TOKEN then return end
 
 local Players = game:GetService("Players")
