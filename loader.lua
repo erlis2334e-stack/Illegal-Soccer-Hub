@@ -55,7 +55,7 @@ local function traceback(err)
 end
 
 setStatus("1/4 - Descargando el archivo principal...")
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua"
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261204-2"
 local downloadOk, source = pcall(function()
     return game:HttpGet(URL)
 end)
