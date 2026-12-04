@@ -1332,7 +1332,7 @@ cfs:Button({ name = "Restablecer valores", Callback = function()
 	alToggle(false)
 	if cfg.antiLag then alToggle(true) end
 	Library:create_notification({ name = "Valores restablecidos, reabre la interfaz", duration = 4 })
-end)
+end })
 cfs:Button({ name = "Descargar script", Callback = function() S.Unload() end })
 
 function S.Unload()
