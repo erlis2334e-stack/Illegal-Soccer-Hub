@@ -1,4 +1,44 @@
--- Eze Hub · Arranque protegido: muestra errores en pantalla en vez de fallar en silencio.
+-- Eze Hub · Diagnóstico visual de arranque (PlayerGui).
+local __ezeGui, __ezeLabel
+local function __EzeStage(message, isError)
+	pcall(function()
+		if not __ezeGui then
+			local player = game:GetService("Players").LocalPlayer
+			local pg = player:WaitForChild("PlayerGui", 10)
+			assert(pg, "No se encontró PlayerGui")
+			local old = pg:FindFirstChild("EzeHubDiagnostic")
+			if old then old:Destroy() end
+			__ezeGui = Instance.new("ScreenGui")
+			__ezeGui.Name = "EzeHubDiagnostic"
+			__ezeGui.ResetOnSpawn = false
+			__ezeGui.DisplayOrder = 999999
+			__ezeGui.Parent = pg
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.new(0.9, 0, 0, 76)
+			frame.Position = UDim2.new(0.05, 0, 0.08, 0)
+			frame.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+			frame.BorderSizePixel = 0
+			frame.Parent = __ezeGui
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 10)
+			corner.Parent = frame
+			__ezeLabel = Instance.new("TextLabel")
+			__ezeLabel.Size = UDim2.new(1, -20, 1, -12)
+			__ezeLabel.Position = UDim2.fromOffset(10, 6)
+			__ezeLabel.BackgroundTransparency = 1
+			__ezeLabel.TextColor3 = Color3.new(1, 1, 1)
+			__ezeLabel.TextSize = 14
+			__ezeLabel.Font = Enum.Font.Gotham
+			__ezeLabel.TextWrapped = true
+			__ezeLabel.TextXAlignment = Enum.TextXAlignment.Left
+			__ezeLabel.Parent = frame
+		end
+		__ezeLabel.Text = (isError and "EZE HUB — ERROR\\n" or "EZE HUB — ") .. tostring(message):sub(1, 3000)
+		__ezeLabel.TextColor3 = isError and Color3.fromRGB(255, 115, 115) or Color3.fromRGB(130, 235, 170)
+	end)
+end
+
+__EzeStage("El código llegó a ejecutarse. Preparando inicio...")
 local function __EzeBoot()
 -- Eze Hub · Illegal Soccer · v1.1.0
 -- Archivo principal. Se actualiza aquí; el loader no se toca.
@@ -11,7 +51,7 @@ local G = getgenv()
 local TOKEN = {}
 G.EzeISToken = TOKEN
 if G.EzeIS and G.EzeIS.Unload then pcall(G.EzeIS.Unload) end
-if not game:IsLoaded() then game.Loaded:Wait() end
+__EzeStage("Esperando a que Roblox termine de cargar...")\nif not game:IsLoaded() then game.Loaded:Wait() end
 if G.EzeISToken ~= TOKEN then return end
 
 local Players = game:GetService("Players")
@@ -20,27 +60,50 @@ local Http = game:GetService("HttpService")
 local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 
-local Mods = RS:WaitForChild("Modules")
-local Cli = RS:WaitForChild("Client")
+__EzeStage("Buscando ReplicatedStorage.Modules...")
+local Mods = RS:WaitForChild("Modules", 15)
+assert(Mods, "No existe ReplicatedStorage.Modules en esta experiencia")
+__EzeStage("Buscando ReplicatedStorage.Client...")
+local Cli = RS:WaitForChild("Client", 15)
+assert(Cli, "No existe ReplicatedStorage.Client en esta experiencia")
+__EzeStage("Cargando módulo: Proto...")
 local Proto = require(Mods.Actions.ActionRemoteProtocol)
+__EzeStage("Cargando módulo: Cmds...")
 local Cmds = require(Mods.Actions.ActionCommands)
+__EzeStage("Cargando módulo: AM...")
 local AM = require(Mods.Actions.ActionMovement)
+__EzeStage("Cargando módulo: Controls...")
 local Controls = require(Mods.Gameplay.Controls)
+__EzeStage("Cargando módulo: CurvedKicks...")
 local CurvedKicks = require(Mods.CurvedKicks)
+__EzeStage("Cargando módulo: Renderer...")
 local Renderer = require(Cli.Gameplay.Ball.Renderer)
+__EzeStage("Cargando módulo: SprintC...")
 local SprintC = require(Cli.Gameplay.Player.Sprint)
+__EzeStage("Cargando módulo: GKRole...")
 local GKRole = require(Cli.Gameplay.Player.GoalkeeperRole)
+__EzeStage("Cargando módulo: DodgeC...")
 local DodgeC = require(Cli.Gameplay.Actions.Dodge)
+__EzeStage("Cargando módulo: Teams...")
 local Teams = require(Cli.Gameplay.ActorTeams)
 local AEScript = Mods.Characters.AntiExploitSettings
+__EzeStage("Cargando módulo: Physics...")
 local Physics = require(Mods.Ball.Physics)
+__EzeStage("Cargando módulo: ChargePathVelocity...")
 local ChargePathVelocity = require(Mods.Actions.ChargePathVelocity)
+__EzeStage("Cargando módulo: ShootShared...")
 local ShootShared = require(Mods.Actions.Shoot)
+__EzeStage("Cargando módulo: ChargePathPreview...")
 local ChargePathPreview = require(Cli.Gameplay.Actions.ChargePathPreview)
+__EzeStage("Cargando módulo: SlideTackle...")
 local SlideTackle = require(Mods.Actions.SlideTackle)
+__EzeStage("Cargando módulo: SlideInput...")
 local SlideInput = require(Cli.Gameplay.Actions.SlideTackleInput)
+__EzeStage("Cargando módulo: CharCtl...")
 local CharCtl = require(Mods.Characters.CharacterControllers)
+__EzeStage("Cargando módulo: Actors...")
 local Actors = require(Mods.Characters.Actors)
+__EzeStage("Cargando módulo: MovementC...")
 local MovementC = require(Cli.Gameplay.Player.Movement)
 if setthreadidentity then pcall(setthreadidentity, 8) end
 
@@ -1092,7 +1155,13 @@ end))
 -- ==========================================================
 -- INTERFAZ
 -- ==========================================================
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/lib/eze_ui.lua"))()
+__EzeStage("Descargando biblioteca de interfaz...")
+local __uiSource = game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/lib/eze_ui.lua")
+assert(type(__uiSource) == "string" and #__uiSource > 1000, "La biblioteca de interfaz llegó vacía")
+local __uiChunk, __uiCompileError = loadstring(__uiSource)
+assert(type(__uiChunk) == "function", "No se pudo compilar eze_ui.lua: " .. tostring(__uiCompileError))
+local Library = __uiChunk()
+assert(type(Library) == "table" and type(Library.window) == "function", "eze_ui.lua no devolvió una biblioteca válida")
 if not alive() then pcall(function() Library:Unload() end) return end
 S.lib = Library
 
@@ -1150,7 +1219,9 @@ local function mapDrop(sec, name, items, current, key, reverseMap)
 	})
 end
 
+__EzeStage("Creando la ventana de Eze Hub...")
 local win = Library:window({ name = "Eze Hub" })
+assert(type(win) == "table" and type(win.Tab) == "function", "La biblioteca no pudo crear la ventana")
 
 local asist = win:Tab({ name = "Asistencia", icon = "lucide:crosshair" })
 local sa = asist:Section({ name = "Puntería", side = "left" })
@@ -1249,58 +1320,16 @@ end
 applyStamina()
 setGuard()
 Library:create_notification({ name = "Eze Hub cargado - Control derecho para la interfaz", duration = 4 })
+__EzeStage("Interfaz creada correctamente. Control derecho abre/cierra el menú.")
+task.delay(8, function() pcall(function() if __ezeGui then __ezeGui:Destroy() end end) end)
 end
 
 local __ezeOk, __ezeErr = xpcall(__EzeBoot, function(err)
-	return tostring(err)
+	return debug and debug.traceback and debug.traceback(tostring(err), 2) or tostring(err)
 end)
 
 if not __ezeOk then
-	pcall(function()
-		local Players = game:GetService("Players")
-		local parent
-		if type(gethui) == "function" then
-			local ok, result = pcall(gethui)
-			if ok then parent = result end
-		end
-		if not parent then
-			local ok, result = pcall(function() return game:GetService("CoreGui") end)
-			if ok then parent = result end
-		end
-		if not parent then parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
-		local old = parent:FindFirstChild("EzeHubError")
-		if old then old:Destroy() end
-		local gui = Instance.new("ScreenGui")
-		gui.Name = "EzeHubError"
-		gui.ResetOnSpawn = false
-		gui.DisplayOrder = 999999
-		gui.Parent = parent
-		local frame = Instance.new("Frame")
-		frame.Size = UDim2.new(0.82, 0, 0, 190)
-		frame.Position = UDim2.new(0.09, 0, 0.12, 0)
-		frame.BackgroundColor3 = Color3.fromRGB(24, 27, 35)
-		frame.BorderSizePixel = 0
-		frame.Parent = gui
-		local title = Instance.new("TextLabel")
-		title.Size = UDim2.new(1, -20, 0, 32)
-		title.Position = UDim2.fromOffset(10, 6)
-		title.BackgroundTransparency = 1
-		title.Text = "EZE HUB — ERROR DE INICIO"
-		title.TextColor3 = Color3.fromRGB(255, 105, 105)
-		title.TextSize = 17
-		title.Font = Enum.Font.GothamBold
-		title.Parent = frame
-		local body = Instance.new("TextLabel")
-		body.Size = UDim2.new(1, -20, 1, -48)
-		body.Position = UDim2.fromOffset(10, 40)
-		body.BackgroundTransparency = 1
-		body.Text = tostring(__ezeErr):sub(1, 3500)
-		body.TextColor3 = Color3.fromRGB(240, 240, 240)
-		body.TextSize = 13
-		body.Font = Enum.Font.Code
-		body.TextWrapped = true
-		body.TextXAlignment = Enum.TextXAlignment.Left
-		body.TextYAlignment = Enum.TextYAlignment.Top
-		body.Parent = frame
-	end)
+	__EzeStage(__ezeErr, true)
+elseif not __ezeGui then
+	__EzeStage("El inicio terminó, pero no se pudo crear el panel de diagnóstico.")
 end
