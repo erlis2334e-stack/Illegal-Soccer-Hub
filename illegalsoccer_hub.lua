@@ -33,7 +33,7 @@ local function __EzeStage(message, isError)
 			__ezeLabel.TextXAlignment = Enum.TextXAlignment.Left
 			__ezeLabel.Parent = frame
 		end
-		__ezeLabel.Text = (isError and "EZE HUB — ERROR\\n" or "EZE HUB — ") .. tostring(message):sub(1, 3000)
+		__ezeLabel.Text = (isError and "EZE HUB — ERROR\n" or "EZE HUB — ") .. tostring(message):sub(1, 3000)
 		__ezeLabel.TextColor3 = isError and Color3.fromRGB(255, 115, 115) or Color3.fromRGB(130, 235, 170)
 	end)
 end
