@@ -1,6 +1,7 @@
 -- Eze Hub · Illegal Soccer · v1.1.0
 -- Archivo principal. Se actualiza aquí; el loader no se toca.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
+local function __EzeBoot()
 local VERSION = "1.1.0"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
