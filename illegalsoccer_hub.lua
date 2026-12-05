@@ -1,8 +1,8 @@
 local function __EzeBoot()
--- Coxter Hub · Illegal Soccer · v1.2.1
+-- Coxter Hub · Illegal Soccer · v1.2.2
 -- Archivo principal de Coxter Hub. El loader apunta a esta versión.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
-local VERSION = "1.2.1"
+local VERSION = "1.2.2"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
 
@@ -1110,7 +1110,7 @@ end))
 -- INTERFAZ
 -- ==========================================================
 local __uiDownloadOk, __uiSource = pcall(function()
-	return game:HttpGet("https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1405")
+	return game:HttpGet("https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1425")
 end)
 assert(__uiDownloadOk, "No se pudo descargar eze_ui.lua: " .. tostring(__uiSource))
 assert(type(__uiSource) == "string" and #__uiSource > 1000, "La biblioteca de interfaz llegó vacía o incompleta")
@@ -1182,6 +1182,7 @@ local function mapDrop(sec, name, items, current, key, reverseMap)
 	})
 end
 
+if type(Library.Splash) == "function" then pcall(Library.Splash, Library, { name = "COXTER HUB", subtitle = "PURPLE  /  SILVER", status = L("INICIANDO", "INITIALIZING") }) end
 local win = Library:window({ name = "Coxter Hub", badge = "CH", watermark = "PURPLE × SILVER" })
 assert(type(win) == "table" and type(win.Tab) == "function", "La biblioteca no pudo crear la ventana")
 
