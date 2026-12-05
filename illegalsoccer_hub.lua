@@ -977,15 +977,19 @@ local function inspectDiveRuntime()
 	emit("fin de inspección; no se pulsó ningún botón")
 end
 
-local function gkDive(target)
+local function gkDive(target, gf)
 	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
-	-- Fija la dirección prevista antes de disparar Dive; así el joystick no
-	-- puede imponer el lado contrario durante la ventana de la estirada.
+	-- La estirada debe cubrir el lateral sin empujar al portero hacia dentro
+	-- de la portería. Se conserva una pequeña componente hacia fuera de la línea.
 	local root = myRoot()
 	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
-	if off and off.Magnitude > 0.05 then
-		S.gkDiveMove = off.Unit
-		S.gkDiveMoveUntil = os.clock() + 0.46
+	if off and off.Magnitude > 0.05 and gf and gf.wAxis and gf.n then
+		local side = off:Dot(gf.wAxis)
+		local lateral = gf.wAxis * (side >= 0 and 1 or -1)
+		local outward = gf.n * 0.16
+		local diveDir = lateral + outward
+		S.gkDiveMove = diveDir.Unit
+		S.gkDiveMoveUntil = os.clock() + 0.34
 	else
 		S.gkDiveMove = nil
 		S.gkDiveMoveUntil = 0
@@ -1169,7 +1173,7 @@ local function gkTick()
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
 				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
 				and now - GK.lastDive > 0.55 then
-				if gkDive(hitTarget) then
+				if gkDive(hitTarget, gf) then
 					GK.info = string.format("¡estirada automática! %.2fs", tHit)
 				else
 					GK.info = "tiro peligroso · " .. tostring(GK.info)
