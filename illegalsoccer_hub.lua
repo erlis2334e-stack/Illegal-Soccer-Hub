@@ -985,13 +985,18 @@ end
 
 local function gkDive(target, gf)
 	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
-	-- Apunta directamente al punto de intercepción para no perder cobertura
-	-- frontal; limita la ventana para evitar que el impulso lo arrastre dentro del arco.
+	-- Prioriza el desplazamiento lateral hacia el punto de intercepción.
+	-- Nunca añade impulso hacia dentro del arco: la componente de profundidad
+	-- solo puede empujar hacia fuera y queda limitada para no robar fuerza lateral.
 	local root = myRoot()
 	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
-	if off and off.Magnitude > 0.05 then
-		S.gkDiveMove = off.Unit
-		S.gkDiveMoveUntil = os.clock() + 0.30
+	if off and off.Magnitude > 0.05 and gf and gf.wAxis and gf.n then
+		local side = off:Dot(gf.wAxis)
+		local depth = math.max(0, off:Dot(gf.n))
+		local outward = math.min(depth, math.max(math.abs(side) * 0.25, 0.20))
+		local diveDir = gf.wAxis * side + gf.n * outward
+		S.gkDiveMove = diveDir.Magnitude > 0.05 and diveDir.Unit or nil
+		S.gkDiveMoveUntil = os.clock() + 0.38
 	else
 		S.gkDiveMove = nil
 		S.gkDiveMoveUntil = 0
