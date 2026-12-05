@@ -154,6 +154,50 @@ local function label(parent, props)
 	return new("TextLabel", props)
 end
 
+
+-- Coxter branded animated intro. Built with native Roblox UI; no remote images.
+function library:Splash(props)
+	props = props or {}
+	local sg = new("ScreenGui", { Parent = ui_parent, Name = "CoxterSplash", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1001, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+	local root = new("Frame", { Parent = sg, Size = dim2(1, 0, 1, 0), BackgroundColor3 = rgb(13, 10, 20), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 1 })
+	local card = new("Frame", { Parent = root, AnchorPoint = Vector2.new(0.5, 0.5), Position = dim2(0.5, 0, 0.5, 0), Size = dim2(0, 330, 0, 218), BackgroundColor3 = rgb(27, 22, 37), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2 })
+	corner(card, dim(0, 20))
+	local stroke = new("UIStroke", { Parent = card, Color = rgb(142, 101, 214), Transparency = 1, Thickness = 1.2 })
+	local topLine = new("Frame", { Parent = card, Size = dim2(1, 0, 0, 4), BackgroundColor3 = rgb(142, 101, 214), BorderSizePixel = 0, ZIndex = 3 })
+	corner(topLine, dim(0, 4))
+	local mark = new("Frame", { Parent = card, AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 25), Size = dim2(0, 58, 0, 58), BackgroundColor3 = rgb(142, 101, 214), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 3 })
+	corner(mark, dim(0, 17))
+	new("UIGradient", { Parent = mark, Rotation = 35, Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, rgb(167, 130, 230)), ColorSequenceKeypoint.new(1, rgb(190, 187, 203)) }) })
+	label(mark, { Size = dim2(1, 0, 1, 0), Text = "CH", FontFace = library.bold, TextSize = 22, TextColor3 = rgb(28, 22, 39), TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 4 })
+	label(card, { AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 94), Size = dim2(1, -30, 0, 28), Text = props.name or "COXTER HUB", FontFace = library.bold, TextSize = 21, TextColor3 = rgb(245, 242, 250), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
+	label(card, { AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 123), Size = dim2(1, -30, 0, 16), Text = props.subtitle or "PURPLE  /  SILVER", FontFace = library.semibold, TextSize = 10, TextColor3 = rgb(177, 168, 194), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
+	local bar = new("Frame", { Parent = card, AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 165), Size = dim2(1, -66, 0, 3), BackgroundColor3 = rgb(72, 63, 86), BorderSizePixel = 0, ZIndex = 3 })
+	corner(bar, dim(1, 0))
+	local fill = new("Frame", { Parent = bar, Size = dim2(0, 0, 1, 0), BackgroundColor3 = rgb(190, 187, 203), BorderSizePixel = 0, ZIndex = 4 })
+	corner(fill, dim(1, 0))
+	label(card, { AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 178), Size = dim2(1, -30, 0, 16), Text = props.status or "INITIALIZING", FontFace = library.font, TextSize = 10, TextColor3 = rgb(169, 162, 184), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
+	local blur = new("BlurEffect", { Parent = lighting, Name = "CoxterSplashBlur", Size = 0, Enabled = true })
+	local function play(obj, goal, duration, style)
+		local tween = tween_service:Create(obj, TweenInfo.new(duration, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal)
+		tween:Play()
+		return tween
+	end
+	play(root, { BackgroundTransparency = 0 }, 0.22)
+	play(card, { BackgroundTransparency = 0.04 }, 0.38)
+	play(stroke, { Transparency = 0.18 }, 0.38)
+	play(mark, { BackgroundTransparency = 0 }, 0.42)
+	play(blur, { Size = 12 }, 0.35)
+	play(fill, { Size = dim2(1, 0, 1, 0) }, 1.05, Enum.EasingStyle.Sine)
+	task.wait(1.45)
+	play(root, { BackgroundTransparency = 1 }, 0.28)
+	play(card, { BackgroundTransparency = 1 }, 0.25)
+	play(stroke, { Transparency = 1 }, 0.2)
+	play(blur, { Size = 0 }, 0.25)
+	task.wait(0.3)
+	pcall(function() blur:Destroy() end)
+	pcall(function() sg:Destroy() end)
+end
+
 local seq = 0
 local function nxt() seq += 1 return seq end
 
