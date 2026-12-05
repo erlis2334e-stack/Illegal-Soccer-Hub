@@ -11,7 +11,7 @@ end
 
 local compileCallOk, chunk, compileError = pcall(loadstring, source)
 if not compileCallOk or type(chunk) ~= "function" then
-	warn("[Illegal Soccer Hub] Error al compilar el archivo principal: " .. tostring(compileError or chunk))
+	warn("[Coxter Hub] Error al compilar el archivo principal: " .. tostring(compileError or chunk))
 	return
 end
 
@@ -26,5 +26,5 @@ end
 
 local runOk, runError = xpcall(chunk, traceError)
 if not runOk then
-	warn("[Illegal Soccer Hub] Error al ejecutar el archivo principal: " .. tostring(runError))
+	warn("[Coxter Hub] Error al ejecutar el archivo principal: " .. tostring(runError))
 end
