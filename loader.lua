@@ -1,5 +1,5 @@
 -- Coxter Hub - remote loader
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-1405"
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-1425"
 
 local downloadOk, source = pcall(function()
 	return game:HttpGet(URL)
