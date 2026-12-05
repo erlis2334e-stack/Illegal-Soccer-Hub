@@ -1,5 +1,5 @@
 -- Illegal Soccer Hub - loader remoto sin paneles de diagnóstico
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/repair/restore-hub-startup-2026-12-04/illegalsoccer_hub.lua?v=20261204-10"
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261204-11"
 
 local downloadOk, source = pcall(function()
 	return game:HttpGet(URL)
