@@ -773,7 +773,7 @@ end
 
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
-		if S.gkMove and cfg.autoGK and char == LP.Character then
+		if S.gkMove and not S.forceMove and cfg.autoGK and char == LP.Character then
 			local manualMove = readPlayerMoveVector()
 			if manualMove and manualMove.Magnitude <= 0.08 then return S.gkMove end
 		end
@@ -870,7 +870,7 @@ end
 -- ==========================================================
 -- AUTO PORTERO
 -- ==========================================================
-local GK = { lastDive = 0, owned = false, info = "-", snapUntil = 0 }
+local GK = { lastDive = 0, owned = false, info = "-", snapUntil = 0, snapToken = 0 }
 S.gk = GK
 
 local function goalFrame(g, fromPos)
@@ -1019,10 +1019,17 @@ local function gkTick()
 		setGKDirection(off, shouldDive)
 		if dist <= 3 and tHit <= 0.3 and os.clock() > GK.snapUntil then
 			root.CFrame = CFrame.new(Vector3.new(hit.X, root.Position.Y, hit.Z)) * root.CFrame.Rotation
-			GK.snapUntil = os.clock() + 0.18
+			GK.snapUntil = os.clock() + 0.35
+			GK.snapToken = GK.snapToken + 1
+			local snapToken = GK.snapToken
 			S.gkSnap = true
 			refreshGuard()
-			task.delay(0.35, function() if alive() and cfg.autoGK then S.gkSnap = false refreshGuard() end end)
+			task.delay(0.35, function()
+				if alive() and cfg.autoGK and GK.snapToken == snapToken then
+					S.gkSnap = false
+					refreshGuard()
+				end
+			end)
 		end
 		GK.info = string.format("tiro en %.2fs a %.1f studs", tHit, dist)
 		return
@@ -1302,6 +1309,7 @@ toggle(gks, "Auto portero (detener tiros)", "autoGK", function()
 		S.gkMove = nil
 		S.gkSnap = false
 		GK.snapUntil = 0
+		GK.snapToken = GK.snapToken + 1
 		GK.owned = false
 		refreshGuard()
 	end
@@ -1310,7 +1318,7 @@ gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gk
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
 toggle(gks, "Mantener posición en la línea", "gkHold")
-gks:Label({ name = "Solo actúa si eres portero. Predice con la física del juego y se estira (Q izquierda / E derecha)." })
+gks:Label({ name = "Solo actúa si eres portero. Predice la trayectoria, respeta el control manual y se reposiciona sin simular teclas." })
 local gki = gkTab:Section({ name = "Estado", side = "right" })
 liveLabel(gki, function() return "Portero: " .. (isGoalkeeper() and "sí" or "no") end)
 liveLabel(gki, function() return "Balón: " .. GK.info end)
@@ -1349,6 +1357,7 @@ function S.Unload()
 	if G.EzeIS == S then G.EzeIS = nil end
 	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
 	GK.snapUntil = 0
+	GK.snapToken = GK.snapToken + 1
 	alToggle(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
 	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
