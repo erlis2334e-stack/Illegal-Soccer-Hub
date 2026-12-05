@@ -972,7 +972,7 @@ local function gkTick()
 	local hit, tHit, lateral
 	local distGoal = (ball - gf.mouth).Magnitude
 	if distGoal <= cfg.gkRange then
-		local ok, h, t, l = pcall(predictIntercept, gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
+		local ok, h, t, l = pcall(function() return predictIntercept(gf, ChargePathPreview.GetChargeBoundaryWorld(LP)) end)
 		if ok then hit, tHit, lateral = h, t, l end
 	end
 
