@@ -1,11 +1,11 @@
--- Illegal Soccer Hub - loader remoto sin paneles de diagnóstico
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261204-11"
+-- Coxter Hub - remote loader
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-12"
 
 local downloadOk, source = pcall(function()
 	return game:HttpGet(URL)
 end)
 if not downloadOk or type(source) ~= "string" or #source < 1000 then
-	warn("[Illegal Soccer Hub] No se pudo descargar el archivo principal: " .. tostring(source))
+	warn("[Coxter Hub] No se pudo descargar el archivo principal: " .. tostring(source))
 	return
 end
 
