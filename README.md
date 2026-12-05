@@ -1,6 +1,10 @@
-# Illegal Soccer Hub
+# Coxter Hub
 
-Script de cliente para Roblox, versión indicada en el código fuente: **1.1.0**.
+Script de cliente para Roblox, con interfaz en español e inglés., versión indicada en el código fuente: **1.2.0**.
+
+## Personalización
+- Nombre de la interfaz: **Coxter Hub**.
+- Idiomas disponibles: **Español** e **English**, configurables desde la pestaña Settings / Configuración. El cambio se aplica al reiniciar el script.
 
 ## Archivos
 - `illegalsoccer_hub.lua`: código fuente principal.
