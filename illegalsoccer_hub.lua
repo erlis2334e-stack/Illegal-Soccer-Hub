@@ -1,8 +1,8 @@
 local function __EzeBoot()
--- Eze Hub · Illegal Soccer · v1.1.0
+-- Eze Hub · Illegal Soccer · v1.1.1
 -- Archivo principal. Se actualiza aquí; el loader no se toca.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
-local VERSION = "1.1.0"
+local VERSION = "1.1.1"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
 
@@ -57,7 +57,7 @@ local DEFAULTS = {
 	reach = false, reachDist = 4.5,
 	tackleAssist = false, tackleRange = 20,
 	flickAssist = false, flickReach = 10,
-	autoGK = false, gkDive = 9, gkLead = 0.12, gkRange = 70, gkHold = true,
+	autoGK = false, gkDive = 12, gkLead = 0.12, gkRange = 70, gkHold = true,
 	antiLag = false, alEffects = true, alLight = true, alCrowd = false,
 	adapt = true, debug = false,
 }
@@ -65,7 +65,7 @@ local cfg = table.clone(DEFAULTS)
 pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG_FILE))) do if cfg[k] ~= nil then cfg[k] = v end end end)
 cfg.speed, cfg.gkSpeed = math.clamp(cfg.speed, 1, 3), math.clamp(cfg.gkSpeed, 1, 3)
 cfg.reachDist = math.clamp(cfg.reachDist, 3, 5)
-cfg.gkDive = math.clamp(cfg.gkDive, 3, 16)
+cfg.gkDive = math.clamp(cfg.gkDive, 3, 24)
 cfg.gkLead = math.clamp(cfg.gkLead, 0, 0.4)
 cfg.gkRange = math.clamp(cfg.gkRange, 30, 120)
 local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
@@ -743,14 +743,13 @@ end
 
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
-		if S.forceMove and char == LP.Character then return S.forceMove end
-		return orig(char, ...)
-	end
-end)
-patch(CharCtl, "GetMoveCommand", function(orig)
-	return function(char, ...)
-		if S.gkMove and char == LP.Character then return S.gkMove end
-		return orig(char, ...)
+		local command = orig(char, ...)
+		if char ~= LP.Character then return command end
+		local assist = S.forceMove or S.gkMove
+		if typeof(assist) ~= "Vector3" or assist.Magnitude < 1e-3 then return command end
+		if typeof(command) ~= "Vector3" then return assist end
+		local combined = command + assist
+		return combined.Magnitude > 1 and combined.Unit or combined
 	end
 end)
 patch(SlideInput, "HandleInputBegan", function(orig)
@@ -870,15 +869,19 @@ local function predictIntercept(gf, bw)
 	local horizon = math.clamp(1.1 + cfg.gkLead, 0.5, 1.6)
 	local steps = math.ceil(horizon / 0.045)
 	for i = 1, steps do
-		local ok, s = pcall(Physics.GetStateAtTime, st, now + i * 0.045, bw)
-		local p = ok and s and s.Position or nil
+		local ok, state = pcall(Physics.GetStateAtTime, st, now + i * 0.045, bw)
+		local p = ok and state and state.Position or nil
 		if p then
 			local before = (prev - gf.mouth):Dot(gf.n)
 			local after = (p - gf.mouth):Dot(gf.n)
 			if before > 0 and after <= 0 then
 				local hit = prev:Lerp(p, before / math.max(before - after, 1e-4))
 				local lateral = (hit - gf.mouth):Dot(gf.wAxis)
-				if math.abs(lateral) <= gf.wHalf + 1.5 and hit.Y <= gf.top + 1.5 then return hit, i * 0.045, lateral end
+				local margin = 0.75
+				if math.abs(lateral) <= gf.wHalf - margin
+					and hit.Y >= gf.bottom + margin and hit.Y <= gf.top - margin then
+					return hit, i * 0.045, lateral
+				end
 				return nil
 			end
 			prev = p
@@ -887,18 +890,11 @@ local function predictIntercept(gf, bw)
 	return nil
 end
 
-local function gkDive(side)
-	local key = side >= 0 and Enum.KeyCode.E or Enum.KeyCode.Q
-	if type(keypress) == "function" then
-		pcall(keypress, key)
-		task.delay(0.16, function() if type(keyrelease) == "function" then pcall(keyrelease, key) end end)
-		return
-	end
-	pcall(function()
-		local vim = game:GetService("VirtualInputManager")
-		vim:SendKeyEvent(true, key, false, game)
-		task.delay(0.16, function() pcall(function() vim:SendKeyEvent(false, key, false, game) end) end)
-	end)
+-- Dive nativo del juego: no simula teclas y deja que el controlador móvil/PC
+-- determine la dirección a partir del movimiento de intercepción.
+local function gkDive()
+	local ok, result = pcall(GKRole.Dive)
+	return ok and result ~= false
 end
 
 local function gkTick()
@@ -923,10 +919,6 @@ local function gkTick()
 	GK.owned = owned
 	if owned then S.gkMove = nil GK.info = "balón en posesión" return end
 
-	local look = flat(workspace.CurrentCamera.CFrame.LookVector) or Vector3.new(0, 0, -1)
-	local right = look:Cross(Vector3.yAxis)
-	if right.Magnitude > 1e-3 then right = right.Unit end
-
 	local approaching = false
 	local st = Renderer.GetMovementState()
 	if type(st) == "table" and typeof(st.Velocity) == "Vector3" then
@@ -943,20 +935,22 @@ local function gkTick()
 	if hit then
 		local off = Vector3.new(hit.X - root.Position.X, 0, hit.Z - root.Position.Z)
 		local dist = off.Magnitude
-		if dist <= cfg.gkDive and tHit <= 0.45 + cfg.gkLead and tHit > 0.02
-			and os.clock() - GK.lastDive > 0.55 and (math.abs(lateral) > 1.6 or hit.Y - gf.bottom > 2.2) then
+		local keeperLateral = (root.Position - gf.mouth):Dot(gf.wAxis)
+		local lateralReach = math.abs(lateral - keeperLateral)
+		local move = dist > 0.7 and off.Unit or nil
+		-- El ajuste configurado limita el desplazamiento lateral que se intenta cubrir;
+		-- no altera la fuerza física de la animación de estirada.
+		if lateralReach <= cfg.gkDive and dist > 0.7 then
+			S.gkMove = move
+		else
+			S.gkMove = nil
+		end
+		if tHit <= 0.45 + cfg.gkLead and tHit > 0.02
+			and lateralReach <= cfg.gkDive and os.clock() - GK.lastDive > 0.8 then
 			GK.lastDive = os.clock()
-			gkDive(off:Dot(right))
+			gkDive()
 		end
-		if dist > 0.7 then S.gkMove = off.Unit else S.gkMove = nil end
-		if dist <= 3 and tHit <= 0.3 and os.clock() > GK.snapUntil then
-			root.CFrame = CFrame.new(Vector3.new(hit.X, root.Position.Y, hit.Z)) * root.CFrame.Rotation
-			GK.snapUntil = os.clock() + 0.18
-			S.gkSnap = true
-			refreshGuard()
-			task.delay(0.35, function() if alive() then S.gkSnap = false refreshGuard() end end)
-		end
-		GK.info = string.format("tiro en %.2fs a %.1f studs", tHit, dist)
+		GK.info = string.format("tiro en %.2fs | lateral %.1f/%.0f", tHit, lateralReach, cfg.gkDive)
 		return
 	end
 
@@ -1230,11 +1224,11 @@ liveLabel(cvs, function() return "Tiros con asistencia: " .. S.aimed end)
 local gkTab = win:Tab({ name = "Portero", icon = "lucide:shield" })
 local gks = gkTab:Section({ name = "Auto portero", side = "left" })
 toggle(gks, "Auto portero (detener tiros)", "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
-gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
+gks:Slider({ name = "Distancia de estirada", min = 3, max = 24, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
 toggle(gks, "Mantener posición en la línea", "gkHold")
-gks:Label({ name = "Solo actúa si eres portero. Predice con la física del juego y se estira (Q izquierda / E derecha)." })
+gks:Label({ name = "Solo actúa si eres portero. Predice el cruce del balón y usa la estirada nativa del juego, sin simular teclas." })
 local gki = gkTab:Section({ name = "Estado", side = "right" })
 liveLabel(gki, function() return "Portero: " .. (isGoalkeeper() and "sí" or "no") end)
 liveLabel(gki, function() return "Balón: " .. GK.info end)
