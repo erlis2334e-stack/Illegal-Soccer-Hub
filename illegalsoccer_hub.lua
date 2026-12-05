@@ -73,7 +73,8 @@ local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
 local S = {
 	conns = {}, restore = {}, cfg = cfg, aimed = 0, dribbles = 0, reaches = 0, tackles = 0,
 	flicks = 0, saves = 0, lastShot = "-", curveSign = 1, charging = false,
-	gkMove = nil, gkSnap = false, flickSnap = false, fps = 60, corrections = 0,
+	gkMove = nil, gkDiveMove = nil, gkDiveMoveUntil = 0,
+	gkSnap = false, flickSnap = false, fps = 60, corrections = 0,
 }
 G.EzeIS = S
 local function alive() return G.EzeIS == S end
@@ -756,6 +757,9 @@ patch(CharCtl, "GetMoveCommand", function(orig)
 end)
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
+		if char == LP.Character and S.gkDiveMove and os.clock() < S.gkDiveMoveUntil then
+			return S.gkDiveMove
+		end
 		if S.gkMove and char == LP.Character and not S.forceMove then return S.gkMove end
 		return orig(char, ...)
 	end
@@ -973,10 +977,22 @@ local function inspectDiveRuntime()
 	emit("fin de inspección; no se pulsó ningún botón")
 end
 
-local function gkDive()
+local function gkDive(target)
 	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
+	-- Fija la dirección prevista antes de disparar Dive; así el joystick no
+	-- puede imponer el lado contrario durante la ventana de la estirada.
+	local root = myRoot()
+	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
+	if off and off.Magnitude > 0.05 then
+		S.gkDiveMove = off.Unit
+		S.gkDiveMoveUntil = os.clock() + 0.46
+	else
+		S.gkDiveMove = nil
+		S.gkDiveMoveUntil = 0
+	end
 	local ok, result = pcall(GKRole.Dive)
 	if not ok then
+		S.gkDiveMove, S.gkDiveMoveUntil = nil, 0
 		GK.info = "falló GKRole.Dive(): " .. tostring(result)
 		return false
 	end
@@ -1055,7 +1071,7 @@ local function gkGuard(on)
 end
 
 local function gkStop()
-	S.gkMove = nil
+	S.gkMove, S.gkDiveMove, S.gkDiveMoveUntil = nil, nil, 0
 	GK.diveUntil = 0
 	gkGuard(false)
 end
@@ -1153,7 +1169,7 @@ local function gkTick()
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
 				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
 				and now - GK.lastDive > 0.55 then
-				if gkDive() then
+				if gkDive(hitTarget) then
 					GK.info = string.format("¡estirada automática! %.2fs", tHit)
 				else
 					GK.info = "tiro peligroso · " .. tostring(GK.info)
