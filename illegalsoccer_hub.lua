@@ -747,37 +747,16 @@ patch(CharCtl, "GetMoveCommand", function(orig)
 		return orig(char, ...)
 	end
 end)
--- Leer el vector del PlayerModule sin modificar sus controles.
--- Si no podemos leerlo, Auto GK cede el control en vez de arriesgarse a bloquear el joystick.
-local playerControls, playerControlsRetryAt = nil, 0
-local function readPlayerMoveVector()
-	if not playerControls and os.clock() >= playerControlsRetryAt then
-		playerControlsRetryAt = os.clock() + 2
-		local playerScripts = LP:FindFirstChild("PlayerScripts")
-		local playerModule = playerScripts and playerScripts:FindFirstChild("PlayerModule")
-		if playerModule then
-			local okModule, module = pcall(require, playerModule)
-			if okModule and type(module) == "table" and type(module.GetControls) == "function" then
-				local okControls, controls = pcall(module.GetControls, module)
-				if okControls and controls and type(controls.GetMoveVector) == "function" then
-					playerControls = controls
-				end
-			end
-		end
-	end
-	if not playerControls then return nil end
-	local ok, vector = pcall(playerControls.GetMoveVector, playerControls)
-	if not ok or typeof(vector) ~= "Vector3" then return nil end
-	return Vector3.new(vector.X, 0, vector.Z)
-end
-
+-- Auto GK observa la salida del controlador original del juego.
+-- El vector nativo conserva prioridad; la IA solo actúa cuando el jugador está quieto.
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
-		if S.gkMove and not S.forceMove and cfg.autoGK and char == LP.Character then
-			local manualMove = readPlayerMoveVector()
-			if manualMove and manualMove.Magnitude <= 0.08 then return S.gkMove end
+		local nativeMove = orig(char, ...)
+		if S.gkMove and not S.forceMove and cfg.autoGK and char == LP.Character
+			and typeof(nativeMove) == "Vector3" and nativeMove.Magnitude <= 0.08 then
+			return S.gkMove
 		end
-		return orig(char, ...)
+		return nativeMove
 	end
 end)
 patch(SlideInput, "HandleInputBegan", function(orig)
@@ -954,14 +933,7 @@ local function gkTick()
 		return
 	end
 
-	-- El jugador siempre tiene prioridad: leer el input original, no interceptarlo.
-	local manualMove = readPlayerMoveVector()
-	if not manualMove or manualMove.Magnitude > 0.08 then
-		S.gkMove = nil
-		GK.info = manualMove and "control manual" or "controles no disponibles"
-		return
-	end
-
+	-- La prioridad del joystick se resuelve en GetMoveCommand usando el vector nativo.
 	local goal = ownGoal()
 	if not goal then
 		S.gkMove = nil
