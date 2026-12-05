@@ -1,3 +1,15 @@
+-- Coxter Hub · biblioteca de interfaz y sistema bilingüe
+-- ==========================================================
+-- CONFIGURACIÓN
+-- ==========================================================
+local DEFAULT_LANGUAGE = "es"
+local SETTINGS_FILE = "coxter_ui.json"
+local DEFAULT_TOGGLE_KEY = "RightControl"
+local DISCORD_INVITE = "" -- vacío = sin ventana de invitación
+local DISCORD_INTERVAL = 900
+-- Nombres de la versión anterior: solo se usan para cerrarla y migrar sus ajustes.
+local LEGACY = { global = "EzeUI", settings = "eze_ui.json" }
+
 local uis = game:GetService("UserInputService")
 local tween_service = game:GetService("TweenService")
 local http_service = game:GetService("HttpService")
@@ -5,8 +17,13 @@ local run_service = game:GetService("RunService")
 local lighting = game:GetService("Lighting")
 
 local genv = getgenv and getgenv() or _G
-if genv.EzeUI and type(genv.EzeUI.Unload) == "function" then
-	pcall(genv.EzeUI.Unload, genv.EzeUI)
+-- Una sola instancia: si ya hay una biblioteca cargada (actual o anterior) se cierra antes.
+for _, key in ipairs({ "CoxterUI", LEGACY.global }) do
+	local previous = genv[key]
+	if type(previous) == "table" and type(previous.Unload) == "function" then
+		pcall(previous.Unload, previous)
+	end
+	genv[key] = nil
 end
 
 local function get_ui_parent()
@@ -22,10 +39,11 @@ local library = {
 	font = Font.fromEnum(Enum.Font.Gotham),
 	semibold = Font.fromEnum(Enum.Font.GothamMedium),
 	bold = Font.fromEnum(Enum.Font.GothamBold),
-	discord = "https://discord.gg/u9cDB4Vgw5",
+	discord = DISCORD_INVITE,
+	language = DEFAULT_LANGUAGE,
 }
 library.__index = library
-genv.EzeUI = library
+genv.CoxterUI = library
 
 local connections = {}
 local function track(c)
@@ -33,13 +51,239 @@ local function track(c)
 	return c
 end
 
+-- ==========================================================
+-- TRADUCCIONES: única fuente de texto. Cada clave = { español, english }
+-- ==========================================================
+local STRINGS = {
+	["ui.initializing"] = { "INICIANDO", "INITIALIZING" },
+	["ui.notification"] = { "Notificación", "Notification" },
+	["ui.search_features"] = { "Buscar funciones…", "Search features…" },
+	["ui.search"] = { "Buscar…", "Search…" },
+	["ui.hint_hide"] = { "⌨  %s para ocultar", "⌨  %s to hide" },
+	["ui.hidden_touch"] = { "Menú oculto. Toca el botón CH para abrirlo.", "Menu hidden. Tap the CH button to open it again." },
+	["ui.hidden_key"] = { "Menú oculto. Pulsa %s para abrirlo.", "Menu hidden. Press %s to open it again." },
+	["ui.premium"] = { "🔒  Premium", "🔒  Premium" },
+	["ui.tab"] = { "Pestaña", "Tab" },
+	["ui.label"] = { "Etiqueta", "Label" },
+	["ui.button"] = { "Botón", "Button" },
+	["ui.toggle"] = { "Interruptor", "Toggle" },
+	["ui.slider"] = { "Deslizador", "Slider" },
+	["ui.textbox"] = { "Campo de texto", "Textbox" },
+	["ui.dropdown"] = { "Lista", "Dropdown" },
+	["ui.colorpicker"] = { "Selector de color", "Color picker" },
+	["ui.keybind"] = { "Tecla", "Keybind" },
+	["ui.status"] = { "Estado", "Status" },
+	["ui.list"] = { "Lista", "List" },
+	["ui.section"] = { "Sección", "Section" },
+	["ui.viewport"] = { "Vista 3D", "Viewport" },
+	["ui.no_objects"] = { "Sin objetos", "No objects" },
+	["ui.none"] = { "Ninguno", "None" },
+	["ui.press_key"] = { "pulsa una tecla…", "press a key…" },
+	["ui.settings_tab"] = { "Interfaz", "UI Settings" },
+	["ui.look"] = { "Apariencia", "Look" },
+	["ui.accent"] = { "Color de acento", "Accent" },
+	["ui.custom_accent"] = { "Acento personalizado", "Custom accent" },
+	["ui.opacity"] = { "Opacidad del cristal", "Glass opacity" },
+	["ui.blur"] = { "Desenfocar el juego tras el menú", "Blur game behind menu" },
+	["ui.controls"] = { "Controles", "Controls" },
+	["ui.toggle_menu"] = { "Abrir o cerrar menú", "Toggle menu" },
+	["ui.scale"] = { "Escala de interfaz %", "UI scale %" },
+	["ui.open_button"] = { "Mostrar botón CH", "Show CH button" },
+	["ui.mobile"] = { "Botones móviles", "Mobile buttons" },
+	["ui.mobile_help"] = { "Elige funciones para crear un botón flotante de cada una. Arrástralos donde quieras.", "Pick toggles to get a floating button for each. Drag them anywhere." },
+	["ui.floating"] = { "Botones flotantes", "Floating toggles" },
+	["ui.misc"] = { "Varios", "Misc" },
+	["ui.reset"] = { "Restablecer interfaz", "Reset UI settings" },
+	["ui.reset_done"] = { "Interfaz restablecida. Vuelve a cargar el hub para refrescar todos los controles.", "UI settings reset. Reload the hub to refresh every control." },
+	["ui.close_menu"] = { "Cerrar menú", "Close menu" },
+	["ui.discord_title"] = { "Discord de Coxter Hub", "Coxter Hub Discord" },
+	["ui.discord_body"] = { "Novedades y ayuda cuando algo falle.", "Updates and help when something breaks." },
+	["ui.copy_invite"] = { "Copiar invitación", "Copy invite" },
+	["ui.later"] = { "Más tarde", "Later" },
+	["ui.copied"] = { "Copiado ✓", "Copied ✓" },
+	["ui.invite_copied"] = { "Invitación de Discord copiada", "Discord invite copied" },
+	["ui.copy_failed"] = { "No se pudo copiar", "Copy failed" },
+	["preset.Coxter"] = { "Coxter (púrpura y plata)", "Coxter (purple and silver)" },
+	["preset.Ocean"] = { "Océano", "Ocean" },
+	["preset.Cyan"] = { "Cian", "Cyan" },
+	["preset.Indigo"] = { "Índigo", "Indigo" },
+	["preset.Violet"] = { "Violeta", "Violet" },
+	["preset.Emerald"] = { "Esmeralda", "Emerald" },
+	["preset.Rose"] = { "Rosa", "Rose" },
+	["preset.Gold"] = { "Oro", "Gold" },
+	["lang.es"] = { "Español", "Español" },
+	["lang.en"] = { "English", "English" },
+	["tab.assist"] = { "Asistencia", "Assist" },
+	["tab.curve"] = { "Curvas", "Curve" },
+	["tab.gk"] = { "Portero", "Goalkeeper" },
+	["tab.performance"] = { "Rendimiento", "Performance" },
+	["tab.settings"] = { "Configuración", "Settings" },
+	["sec.aim"] = { "Puntería", "Aiming" },
+	["sec.ball"] = { "Balón y defensa", "Ball & defense" },
+	["sec.movement"] = { "Movimiento", "Movement" },
+	["sec.curve"] = { "Curva del balón", "Ball curve" },
+	["sec.autogk"] = { "Auto portero", "Auto goalkeeper" },
+	["sec.gk_status"] = { "Estado", "Status" },
+	["sec.antilag"] = { "Anti-lag visual", "Visual anti-lag" },
+	["sec.internal"] = { "Anti-lag interno", "Internal optimization" },
+	["sec.script"] = { "Script", "Script" },
+	["aim.silent"] = { "Aim silencioso", "Silent aim" },
+	["aim.corner"] = { "Esquina", "Corner" },
+	["aim.height"] = { "Altura", "Height" },
+	["aim.inset"] = { "Margen interior de la esquina", "Corner inset" },
+	["aim.help"] = { "Los tiros van a una esquina de la portería que miras, apuntes donde apuntes.", "Shots are directed to a corner of the goal you are facing, regardless of your aim." },
+	["aim.aimbot"] = { "Aimbot de portería (cámara)", "Goal aimbot (camera)" },
+	["aim.aimbot_help"] = { "Mientras cargas el tiro, la cámara se fija en la esquina elegida.", "While charging a shot, the camera locks onto the selected corner." },
+	["corner.Away From Keeper"] = { "Lejos del portero", "Away from keeper" },
+	["corner.Far Corner"] = { "Esquina lejana", "Far corner" },
+	["corner.Near Corner"] = { "Esquina cercana", "Near corner" },
+	["height.Top"] = { "Arriba", "High" },
+	["height.Low"] = { "Abajo", "Low" },
+	["style.Into Corner"] = { "Hacia la esquina", "Into corner" },
+	["style.Around Post"] = { "Alrededor del poste", "Around the post" },
+	["mode.Auto"] = { "Automática (esquina)", "Automatic (corner)" },
+	["mode.Left"] = { "Izquierda", "Left" },
+	["mode.Right"] = { "Derecha", "Right" },
+	["mode.Random"] = { "Aleatoria", "Random" },
+	["ball.dribble"] = { "Auto regate", "Auto dribble" },
+	["ball.dribble_range"] = { "Rango de detección de barrida", "Slide detection range" },
+	["ball.dribble_help"] = { "Regatea en el instante en que un rival se barre hacia ti mientras tienes el balón.", "Automatically dribbles when an opponent slides toward you while you have the ball." },
+	["ball.reach"] = { "Alcance extendido del balón", "Extended ball reach" },
+	["ball.reach_dist"] = { "Distancia de alcance", "Reach distance" },
+	["ball.reach_help"] = { "Te adelanta hasta 2 studs hacia balones sueltos, una vez por segundo. Puede causar tirones.", "Moves you up to 2 studs toward loose balls once per second. May cause brief movement corrections." },
+	["ball.flick"] = { "Asistencia de volea (flick)", "Volley assist (flick)" },
+	["ball.flick_reach"] = { "Alcance del flick", "Flick reach" },
+	["ball.flick_help"] = { "Tras un flick te lleva bajo el balón justo antes de que baje, solo si ambos estáis en el aire.", "After a flick, moves you under the ball just before it drops, only while both are airborne." },
+	["ball.tackle"] = { "Asistencia de barrida", "Slide tackle assist" },
+	["ball.tackle_range"] = { "Rango de barrida", "Slide tackle range" },
+	["ball.tackle_help"] = { "Dirige tu barrida hacia donde estará el que lleva el balón.", "Aims your slide tackle toward the ball carrier's predicted position." },
+	["ball.counters"] = { "Regates %d / Alcances %d / Barridas %d / Flicks %d", "Dribbles %d / Reaches %d / Tackles %d / Flicks %d" },
+	["mv.stamina"] = { "Stamina infinita", "Infinite stamina" },
+	["mv.speed"] = { "Velocidad (jugador de campo)", "Outfield speed" },
+	["mv.speed_mult"] = { "Multiplicador en campo", "Outfield multiplier" },
+	["mv.gk_speed"] = { "Velocidad (portero)", "Goalkeeper speed" },
+	["mv.gk_mult"] = { "Multiplicador de portero", "Goalkeeper multiplier" },
+	["mv.help"] = { "Probado por el autor: 1.5x sin tirones, 2x con uno cada 40s aprox.", "Author-tested: 1.5x with no stutters; around one correction every 40 seconds at 2x." },
+	["curve.enable"] = { "Curva hacia las esquinas", "Curve toward corners" },
+	["curve.strength"] = { "Intensidad", "Strength" },
+	["curve.style"] = { "Estilo", "Style" },
+	["curve.direction"] = { "Dirección", "Direction" },
+	["curve.help"] = { "Funciona sola: no necesita Aim silencioso ni Aimbot.", "Works independently: Silent Aim and Aimbot are not required." },
+	["curve.last"] = { "Último tiro: %s", "Last shot: %s" },
+	["curve.assisted"] = { "Tiros con asistencia: %d", "Assisted shots: %d" },
+	["shot.summary"] = { "%s, más cerca a %.1f studs (lado %.1f, altura %.1f), curva %s", "%s, closest at %.1f studs (side %.1f, height %.1f), curve %s" },
+	["shot.short"] = { "se detuvo %.0f studs antes (atajada o poste)", "stopped %.0f studs short (save or post)" },
+	["shot.reached"] = { "llegó a la profundidad del objetivo", "reached the target depth" },
+	["shot.nocurve"] = { "ninguna", "none" },
+	["shot.nodata"] = { "sin datos del balón", "no ball data" },
+	["gk.enable"] = { "Auto portero (detener tiros)", "Auto goalkeeper (save shots)" },
+	["gk.dive"] = { "Distancia de estirada", "Dive reach" },
+	["gk.lead"] = { "Anticipación (ping)", "Lead time (ping)" },
+	["gk.range"] = { "Rango de detección", "Detection range" },
+	["gk.hold"] = { "Mantener posición en la línea", "Hold goal-line position" },
+	["gk.help"] = { "Solo actúa si eres portero. Predice el cruce del balón y usa la estirada nativa del juego, sin simular teclas.", "Only works when you are goalkeeper. Predicts the ball crossing and uses the game's native dive without simulating keys." },
+	["gk.is"] = { "Portero: %s", "Goalkeeper: %s" },
+	["gk.ball"] = { "Balón: %s", "Ball: %s" },
+	["gk.saves"] = { "Paradas: %d", "Saves: %d" },
+	["gk.owned"] = { "en posesión", "in possession" },
+	["gk.shot"] = { "tiro en %.2fs / lateral %.1f/%.0f", "shot in %.2fs / lateral %.1f/%.0f" },
+	["gk.distance"] = { "a %.0f studs", "%.0f studs away" },
+	["common.yes"] = { "sí", "yes" },
+	["common.no"] = { "no", "no" },
+	["pf.antilag"] = { "Anti-lag visual", "Visual anti-lag" },
+	["pf.effects"] = { "Reducir partículas y efectos", "Reduce particles and effects" },
+	["pf.lights"] = { "Reducir luces, sombras y niebla", "Reduce lights, shadows and fog" },
+	["pf.crowd"] = { "Ocultar público", "Hide crowd" },
+	["pf.help"] = { "No toca balón, jugadores ni geometría de juego. Todo se restaura al desactivar.", "Does not modify the ball, players, or map geometry. Everything is restored when disabled." },
+	["pf.adaptive"] = { "Frecuencia adaptativa", "Adaptive update rate" },
+	["pf.debug"] = { "Registro de depuración", "Debug logging" },
+	["pf.fps"] = { "FPS medidos: %d", "Measured FPS: %d" },
+	["pf.tasks"] = { "Tareas: %d / Correcciones: %d", "Tasks: %d / Corrections: %d" },
+	["set.version"] = { "v%s - Control derecho abre y cierra la interfaz", "v%s - Right Control opens and closes the interface" },
+	["set.language"] = { "Idioma", "Language" },
+	["set.language_changed"] = { "Idioma cambiado a Español", "Language changed to English" },
+	["set.save"] = { "Guardar configuración", "Save settings" },
+	["set.saved"] = { "Configuración guardada", "Settings saved" },
+	["set.reset"] = { "Restablecer valores", "Reset settings" },
+	["set.reset_done"] = { "Valores restablecidos", "Settings reset" },
+	["set.unload"] = { "Descargar script", "Unload script" },
+	["set.loaded"] = { "Coxter Hub cargado - Control derecho o botón CH para la interfaz", "Coxter Hub loaded - Right Control or the CH button for the interface" },
+	["log.flick"] = { "flick detectado", "flick detected" },
+	["log.correction"] = { "corrección del servidor (reach %s, gk %s)", "server correction (reach %s, gk %s)" },
+	["err.task"] = { "Error en %s: %s", "Error in %s: %s" },
+}
+
+local TextSpec = {}
+local bindings = {} -- [Instance] = { [propiedad] = especificación }
+local language_hooks = {}
+
+local function is_text(v) return type(v) == "table" and getmetatable(v) == TextSpec end
+local function T(key, ...) return setmetatable({ key = key, args = table.pack(...) }, TextSpec) end
+local function dynamic(fn) return setmetatable({ fn = fn }, TextSpec) end
+
+local function resolve(v)
+	if not is_text(v) then return v end
+	if v.fn then
+		local ok, result = pcall(v.fn)
+		return ok and tostring(resolve(result)) or ""
+	end
+	local entry = STRINGS[v.key]
+	if not entry then
+		warn("[Coxter Hub] Falta la traducción: " .. tostring(v.key))
+		return v.key
+	end
+	local text = entry[library.language == "en" and 2 or 1]
+	if v.args.n == 0 then return text end
+	local args = {}
+	for i = 1, v.args.n do args[i] = resolve(v.args[i]) end
+	local ok, formatted = pcall(string.format, text, table.unpack(args, 1, v.args.n))
+	return ok and formatted or text
+end
+
+local function as_text(v) if is_text(v) then return v end return tostring(v) end
+local function text_id(v) if is_text(v) and v.key then return v.key end return tostring(resolve(v)) end
+
+-- Asigna texto a una instancia; si es traducible queda enlazado al idioma activo.
+local function set_text(inst, prop, value)
+	local bound = bindings[inst]
+	if is_text(value) then
+		if not bound then
+			bound = {}
+			bindings[inst] = bound
+			inst.Destroying:Connect(function() bindings[inst] = nil end)
+		end
+		bound[prop] = value
+		inst[prop] = resolve(value)
+	else
+		if bound then bound[prop] = nil end
+		inst[prop] = value
+	end
+end
+
+library.Strings = STRINGS
+function library:T(key, ...) return T(key, ...) end
+function library:Dynamic(fn) return dynamic(fn) end
+function library:Resolve(value) return resolve(value) end
+function library:get_language() return library.language end
+function library:set_language(lang)
+	library.language = lang == "en" and "en" or "es"
+	for inst, props in pairs(bindings) do
+		for prop, spec in pairs(props) do
+			pcall(function() inst[prop] = resolve(spec) end)
+		end
+	end
+	for _, hook in ipairs(language_hooks) do pcall(hook) end
+end
+
 local function cleanup_gui()
-	for _, n in ipairs({ "CoxterUI", "CoxterNotifs", "CoxterDiscord" }) do
+	for _, n in ipairs({ "CoxterUI", "CoxterNotifs", "CoxterDiscord", "CoxterSplash", "MonolithNotifs" }) do
 		local g = ui_parent:FindFirstChild(n)
 		if g then g:Destroy() end
 	end
-	local b = lighting:FindFirstChild("EzeBlur")
-	if b then b:Destroy() end
+	for _, n in ipairs({ "CoxterBlur", "CoxterSplashBlur" }) do
+		local b = lighting:FindFirstChild(n)
+		if b then b:Destroy() end
+	end
 end
 cleanup_gui()
 
@@ -47,14 +291,20 @@ function library:Unload()
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	table.clear(connections)
 	cleanup_gui()
-	if genv.EzeUI == library then genv.EzeUI = nil end
+	table.clear(bindings)
+	table.clear(language_hooks)
+	if genv.CoxterUI == library then genv.CoxterUI = nil end
 end
 
-local SETTINGS_FILE = "eze_ui.json"
-local settings = { opacity = 90, blur = false, key = "RightControl", scale = 100 }
+local settings = { opacity = 90, blur = false, key = DEFAULT_TOGGLE_KEY, scale = 100 }
 pcall(function()
-	if isfile and isfile(SETTINGS_FILE) then
-		for k, v in pairs(http_service:JSONDecode(readfile(SETTINGS_FILE))) do settings[k] = v end
+	if not isfile then return end
+	local legacy = not isfile(SETTINGS_FILE)
+	local file = legacy and LEGACY.settings or SETTINGS_FILE
+	if isfile(file) then
+		for k, v in pairs(http_service:JSONDecode(readfile(file))) do settings[k] = v end
+		-- La paleta antigua no se hereda: Coxter arranca en Purple × Silver.
+		if legacy then settings.accent = nil end
 	end
 end)
 local function save_settings()
@@ -87,7 +337,9 @@ local function new(class, props)
 	local inst = Instance.new(class)
 	local parent
 	for k, v in pairs(props or {}) do
-		if k == "Parent" then parent = v else inst[k] = v end
+		if k == "Parent" then parent = v
+		elseif is_text(v) then set_text(inst, k, v)
+		else inst[k] = v end
 	end
 	if parent then inst.Parent = parent end
 	return inst
@@ -175,7 +427,7 @@ function library:Splash(props)
 	corner(bar, dim(1, 0))
 	local fill = new("Frame", { Parent = bar, Size = dim2(0, 0, 1, 0), BackgroundColor3 = rgb(190, 187, 203), BorderSizePixel = 0, ZIndex = 4 })
 	corner(fill, dim(1, 0))
-	label(card, { AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 178), Size = dim2(1, -30, 0, 16), Text = props.status or "INITIALIZING", FontFace = library.font, TextSize = 10, TextColor3 = rgb(169, 162, 184), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
+	label(card, { AnchorPoint = Vector2.new(0.5, 0), Position = dim2(0.5, 0, 0, 178), Size = dim2(1, -30, 0, 16), Text = props.status or T("ui.initializing"), FontFace = library.font, TextSize = 10, TextColor3 = rgb(169, 162, 184), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
 	local blur = new("BlurEffect", { Parent = lighting, Name = "CoxterSplashBlur", Size = 0, Enabled = true })
 	local function play(obj, goal, duration, style)
 		local tween = tween_service:Create(obj, TweenInfo.new(duration, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal)
@@ -247,7 +499,7 @@ local function icon(name, fallback)
 	return holder
 end
 
-local notif_screen = new("ScreenGui", { Parent = ui_parent, Name = "MonolithNotifs", ResetOnSpawn = false, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+local notif_screen = new("ScreenGui", { Parent = ui_parent, Name = "CoxterNotifs", ResetOnSpawn = false, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 local notif_holder = new("Frame", { Parent = notif_screen, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = dim2(1, -12, 0, 12), Size = dim2(0, 300, 1, -24) })
 new("UIListLayout", { Parent = notif_holder, Padding = dim(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right })
 local function fit_notifs()
@@ -260,8 +512,8 @@ fit_notifs()
 local notif_order = 0
 function library:create_notification(p)
 	p = p or {}
-	local msg = tostring(p.name or p.Name or p.text or p.Text or "Notification")
-	local title = p.title or p.Title or "Eze Hub"
+	local msg = as_text(p.name or p.Name or p.text or p.Text or T("ui.notification"))
+	local title = as_text(p.title or p.Title or "Coxter Hub")
 	local duration = tonumber(p.duration or p.Duration) or 4
 	notif_order -= 1
 	local card = new("CanvasGroup", { Parent = notif_holder, LayoutOrder = notif_order, Size = dim2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
@@ -290,6 +542,7 @@ function library:create_notification(p)
 end
 
 local PRESETS = {
+	{ "Coxter", { 142, 101, 214, 211, 207, 222 } },
 	{ "Ocean", { 47, 123, 255, 79, 209, 255 } },
 	{ "Cyan", { 0, 170, 255, 94, 240, 255 } },
 	{ "Indigo", { 79, 91, 255, 122, 162, 255 } },
@@ -340,7 +593,7 @@ function library:window(props)
 	label(badge, { Size = dim2(1, 0, 1, 0), Text = props.badge or "CH", FontFace = library.bold, TextSize = 12, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 4 })
 	local titleBox = new("Frame", { Parent = top, BackgroundTransparency = 1, Position = dim2(0, 54, 0, 0), Size = dim2(0.5, -54, 1, 0), ZIndex = 3 })
 	label(titleBox, { Position = dim2(0, 0, 0, 9), Size = dim2(1, 0, 0, 18), Text = props.name or props.Name or "Coxter Hub", FontFace = library.bold, TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 })
-	local subtitle = label(titleBox, { Position = dim2(0, 0, 0, 27), Size = dim2(1, 0, 0, 14), Text = props.watermark or props.subtitle or "eze's", TextSize = 11, TextColor3 = Theme.Muted, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 })
+	local subtitle = label(titleBox, { Position = dim2(0, 0, 0, 27), Size = dim2(1, 0, 0, 14), Text = props.watermark or props.subtitle or "PURPLE × SILVER", TextSize = 11, TextColor3 = Theme.Muted, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 })
 	if not (props.watermark or props.subtitle) then
 		task.spawn(function()
 			local ok, gameName = pcall(function()
@@ -371,7 +624,7 @@ function library:window(props)
 	corner(search, dim(0, 9))
 	edge(search, 0.8)
 	label(search, { Position = dim2(0, 10, 0, 0), Size = dim2(0, 14, 1, 0), Text = "⌕", TextSize = 15, TextColor3 = Theme.Muted, ZIndex = 3 })
-	local searchBox = new("TextBox", { Parent = search, BackgroundTransparency = 1, Position = dim2(0, 28, 0, 0), Size = dim2(1, -34, 1, 0), Text = "", PlaceholderText = "Search features…",
+	local searchBox = new("TextBox", { Parent = search, BackgroundTransparency = 1, Position = dim2(0, 28, 0, 0), Size = dim2(1, -34, 1, 0), Text = "", PlaceholderText = T("ui.search_features"),
 		PlaceholderColor3 = Theme.Muted, TextColor3 = Theme.Text, FontFace = library.font, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 3 })
 
 	new("Frame", { Parent = main, Position = dim2(0, 0, 0, 52), Size = dim2(1, 0, 0, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 0.9, BorderSizePixel = 0, ZIndex = 3 })
@@ -484,7 +737,7 @@ function library:window(props)
 
 	local toggleKey = Enum.KeyCode[settings.key] or Enum.KeyCode.RightControl
 	local function update_hint()
-		hint.Text = "⌨  " .. toggleKey.Name .. " to hide"
+		set_text(hint, "Text", T("ui.hint_hide", toggleKey.Name))
 	end
 	update_hint()
 
@@ -520,7 +773,7 @@ function library:window(props)
 		win.toggle_menu(false)
 		if not told_hidden then
 			told_hidden = true
-			library:create_notification({ name = touch and "Menu hidden. Tap the EH button to open it again." or ("Menu hidden. Press " .. toggleKey.Name .. " to open it again."), duration = 4 })
+			library:create_notification({ name = touch and T("ui.hidden_touch") or T("ui.hidden_key", toggleKey.Name), duration = 4 })
 		end
 	end)
 
@@ -534,7 +787,7 @@ function library:window(props)
 	pill(openBtn)
 	accent_gradient(openBtn, 45)
 	edge(openBtn, 0.4, 0.7)
-	label(openBtn, { Size = dim2(1, 0, 1, 0), Text = "EH", FontFace = library.bold, TextSize = 14, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 41 })
+	label(openBtn, { Size = dim2(1, 0, 1, 0), Text = "CH", FontFace = library.bold, TextSize = 14, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 41 })
 	do
 		local dragging, moved, start, startPos
 		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then dragging, moved, start, startPos = true, false, i.Position, openBtn.Position end end))
@@ -605,7 +858,7 @@ function library:window(props)
 		end
 		for _, item in ipairs(deferred) do
 			local ok, err = pcall(function() item.el:set(item.value) end)
-			if not ok then warn("[Config Error] '" .. tostring(item.name) .. "': " .. tostring(err)) end
+			if not ok then warn("[Coxter Hub] config '" .. tostring(item.name) .. "': " .. tostring(err)) end
 			if item.el.refresh then pcall(function() item.el:refresh() end) end
 		end
 		if self.RefreshMobileButtonStates then self:RefreshMobileButtonStates() end
@@ -618,13 +871,14 @@ function library:window(props)
 		local q = searchBox.Text:lower()
 		local shown = {}
 		for _, e in ipairs(active_tab.entries) do
-			local ok = q == "" or e.name:find(q, 1, true) ~= nil
+			local ok = q == "" or tostring(resolve(e.name())):lower():find(q, 1, true) ~= nil
 			e.root.Visible = ok
 			if ok then shown[e.card] = true end
 		end
 		for _, card in ipairs(active_tab.cards) do card.Visible = q == "" or shown[card] == true end
 	end
 	searchBox:GetPropertyChangedSignal("Text"):Connect(apply_search)
+	table.insert(language_hooks, apply_search)
 
 	local function select_tab(t)
 		close_popup()
@@ -657,13 +911,14 @@ function library:window(props)
 	local function premium(target)
 		local o = new("Frame", { Parent = target, Size = dim2(1, 0, 1, 0), BackgroundColor3 = Theme.Window, BackgroundTransparency = 0.25, ZIndex = 20 })
 		corner(o)
-		label(o, { Size = dim2(1, 0, 1, 0), Text = "🔒  Premium", TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = Theme.Muted, ZIndex = 21 })
+		label(o, { Size = dim2(1, 0, 1, 0), Text = T("ui.premium"), TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = Theme.Muted, ZIndex = 21 })
 		new("TextButton", { Parent = o, Size = dim2(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 22 })
 	end
 
 	function win:Tab(tp)
 		tp = tp or {}
-		local tab = { name = tp.name or tp.Name or "Tab", entries = {}, cards = {} }
+		local tab = { name = tp.name or tp.Name or T("ui.tab"), entries = {}, cards = {} }
+		tab.id = text_id(tab.name)
 		win._tabOrder += 1
 
 		local btn = new("TextButton", { Parent = sidebar, Size = dim2(1, 0, 0, ROW + 2), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, LayoutOrder = tp._layoutOrder or win._tabOrder, ZIndex = 3 })
@@ -674,7 +929,7 @@ function library:window(props)
 		local bar = new("Frame", { Parent = btn, AnchorPoint = Vector2.new(0, 0.5), Position = dim2(0, 0, 0.5, 0), Size = dim2(0, 3, 0.2, 0), BackgroundColor3 = Theme.Accent2, BackgroundTransparency = 1, ZIndex = 4 })
 		pill(bar)
 		on_theme(function() bar.BackgroundColor3 = Theme.Accent2 end)
-		local ic = icon(tp.Icon or tp.icon or "lucide:folder", tab.name:sub(1, 1):upper())
+		local ic = icon(tp.Icon or tp.icon or "lucide:folder", dynamic(function() return tostring(resolve(tab.name)):sub(1, 1):upper() end))
 		ic.Parent, ic.ZIndex = btn, 4
 		icon_color(ic, Theme.Muted)
 		local lbl = label(btn, { Position = dim2(0, 40, 0, 0), Size = dim2(1, -44, 1, 0), Text = tab.name, TextColor3 = Theme.Muted, FontFace = library.semibold, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4 })
@@ -711,33 +966,36 @@ function library:window(props)
 		end
 
 		local function register_element(sec, name, api)
-			local key = tab.name .. "::" .. ((sec and sec._name) or "Global") .. "::" .. tostring(name)
-			api._configKey, api._configName = key, name
+			-- Las claves usan el identificador estable, nunca el texto traducido.
+			local id = text_id(name)
+			local key = tab.id .. "::" .. ((sec and sec._id) or "Global") .. "::" .. id
+			api._configKey, api._configName = key, id
 			win._elementRegistry[key] = api
-			if win._legacyRegistry[name] == nil then win._legacyRegistry[name] = api end
+			if win._legacyRegistry[id] == nil then win._legacyRegistry[id] = api end
 			return key
 		end
 		local function searchable(sec, root, name)
-			table.insert(tab.entries, { root = root, name = tostring(name):lower(), card = sec._card })
+			local getter = type(name) == "function" and name or function() return name end
+			table.insert(tab.entries, { root = root, name = getter, card = sec._card })
 		end
 		local function lock_scroll(on) page.ScrollingEnabled = not on end
 
 		local section_api = {}
 
 		function section_api:Label(p)
-			local l = label(p.Parent or self.elements, { Size = dim2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.name or p.Name or "Label",
+			local l = label(p.Parent or self.elements, { Size = dim2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = p.name or p.Name or T("ui.label"),
 				TextColor3 = Theme.Muted, TextWrapped = true, TextSize = 13, LayoutOrder = nxt(), ZIndex = 3 })
 			pad(l, 2, 4, 2, 4)
-			searchable(self, l, l.Text)
+			searchable(self, l, function() return l.Text end)
 			return { instance = l, set = function(a, b)
 				local v = b
-				if type(a) ~= "table" then v = a end
-				l.Text = tostring(v)
+				if type(a) ~= "table" or is_text(a) then v = a end
+				set_text(l, "Text", as_text(v))
 			end }
 		end
 
 		function section_api:Button(p)
-			local name = p.name or p.Name or "Button"
+			local name = p.name or p.Name or T("ui.button")
 			local b = make_row(p.Parent or self.elements, ROW, true)
 			label(b, { Position = dim2(0, 12, 0, 0), Size = dim2(1, -44, 1, 0), Text = name, FontFace = library.semibold, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 })
 			local arrow = label(b, { AnchorPoint = Vector2.new(1, 0.5), Position = dim2(1, -12, 0.5, 0), Size = dim2(0, 20, 0, 20), Text = "›", TextSize = 22, TextColor3 = Theme.Muted, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 3 })
@@ -757,7 +1015,7 @@ function library:window(props)
 		end
 
 		function section_api:Toggle(p)
-			local name = p.name or p.Name or "Toggle"
+			local name = p.name or p.Name or T("ui.toggle")
 			local tog = { enabled = p.default and true or false, NoSave = p.NoSave or p.nosave }
 			local sec, boundKey, picking = self, nil, false
 
@@ -861,7 +1119,7 @@ function library:window(props)
 		end
 
 		function section_api:Slider(p)
-			local name = p.name or p.Name or "Slider"
+			local name = p.name or p.Name or T("ui.slider")
 			local min, max = p.min or 0, p.max or 100
 			local dec = p.decimals or 1
 			local function round(v) local m = 10 ^ dec return math.floor(v * m + 0.5) / m end
@@ -947,7 +1205,7 @@ function library:window(props)
 		end
 
 		function section_api:Textbox(p)
-			local name = p.name or p.Name or "Textbox"
+			local name = p.name or p.Name or T("ui.textbox")
 			local f = make_row(p.Parent or self.elements, ROW, false)
 			local box = new("TextBox", { Parent = f, BackgroundTransparency = 1, Position = dim2(0, 12, 0, 0), Size = dim2(1, -24, 1, 0), Text = p.default or "",
 				PlaceholderText = p.placeholder or p.Placeholder or name, PlaceholderColor3 = Theme.Muted, TextColor3 = Theme.Text, FontFace = library.font, TextSize = 13,
@@ -971,11 +1229,16 @@ function library:window(props)
 		end
 
 		function section_api:Dropdown(p)
-			local name = p.Name or p.name or "Dropdown"
+			local name = p.Name or p.name or T("ui.dropdown")
 			local multi = p.multi or p.Multi
 			local items = p.items or {}
 			local selected
 			if multi then selected = table.clone(p.default or {}) else selected = p.default or items[1] or "None" end
+			-- p.format traduce lo que se ve; el valor guardado no cambia con el idioma.
+			local function display(item)
+				if item == "None" then return T("ui.none") end
+				return p.format and p.format(item) or tostring(item)
+			end
 
 			local b = make_row(p.Parent or self.elements, ROW, true)
 			label(b, { Position = dim2(0, 12, 0, 0), Size = dim2(0.5, -12, 1, 0), Text = name, FontFace = library.semibold, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 })
@@ -983,10 +1246,13 @@ function library:window(props)
 			on_theme(function() valLbl.TextColor3 = Theme.Accent2 end)
 			local chev = label(b, { AnchorPoint = Vector2.new(1, 0.5), Position = dim2(1, -12, 0.5, 0), Size = dim2(0, 14, 0, 14), Text = "⌄", TextSize = 14, TextColor3 = Theme.Muted, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
 			local function valstr()
-				if multi then return #selected > 0 and table.concat(selected, ", ") or "None" end
-				return tostring(selected)
+				if not multi then return resolve(display(selected)) end
+				if #selected == 0 then return resolve(T("ui.none")) end
+				local out = {}
+				for _, item in ipairs(selected) do table.insert(out, tostring(resolve(display(item)))) end
+				return table.concat(out, ", ")
 			end
-			local function refresh_row() valLbl.Text = valstr() end
+			local function refresh_row() set_text(valLbl, "Text", dynamic(valstr)) end
 			refresh_row()
 
 			local function open()
@@ -1014,7 +1280,7 @@ function library:window(props)
 				for i, item in ipairs(items) do
 					local ib = new("TextButton", { Parent = scroller, LayoutOrder = i, Size = dim2(1, 0, 0, itemH), BackgroundColor3 = WHITE, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 52 })
 					corner(ib, dim(0, 8))
-					local it = label(ib, { Position = dim2(0, 10, 0, 0), Size = dim2(1, -36, 1, 0), Text = tostring(item), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 53 })
+					local it = label(ib, { Position = dim2(0, 10, 0, 0), Size = dim2(1, -36, 1, 0), Text = display(item), TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 53 })
 					local ck = label(ib, { AnchorPoint = Vector2.new(1, 0.5), Position = dim2(1, -10, 0.5, 0), Size = dim2(0, 14, 0, 14), Text = "✓", FontFace = library.bold, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 53 })
 					on_theme(function() ck.TextColor3 = Theme.Accent2 end)
 					ib.MouseEnter:Connect(function() if not ck.Visible then tw(ib, { BackgroundTransparency = 0.94 }, 0.1) end end)
@@ -1035,13 +1301,13 @@ function library:window(props)
 				end
 				paint()
 				if hasSearch then
-					local sb = new("TextBox", { Parent = panel, Position = dim2(0, 8, 0, 6), Size = dim2(1, -16, 0, 28), BackgroundColor3 = WHITE, BackgroundTransparency = 0.94, Text = "", PlaceholderText = "Search…",
+					local sb = new("TextBox", { Parent = panel, Position = dim2(0, 8, 0, 6), Size = dim2(1, -16, 0, 28), BackgroundColor3 = WHITE, BackgroundTransparency = 0.94, Text = "", PlaceholderText = T("ui.search"),
 						PlaceholderColor3 = Theme.Muted, TextColor3 = Theme.Text, FontFace = library.font, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 52 })
 					corner(sb, dim(0, 7))
 					pad(sb, 0, 8, 0, 8)
 					sb:GetPropertyChangedSignal("Text"):Connect(function()
 						local q = sb.Text:lower()
-						for _, e in ipairs(btns) do e.btn.Visible = q == "" or tostring(e.item):lower():find(q, 1, true) ~= nil end
+						for _, e in ipairs(btns) do e.btn.Visible = q == "" or e.text.Text:lower():find(q, 1, true) ~= nil end
 					end)
 				end
 			end
@@ -1071,7 +1337,7 @@ function library:window(props)
 		end
 
 		function section_api:Colorpicker(p)
-			local name = p.Name or p.name or "Colorpicker"
+			local name = p.Name or p.name or T("ui.colorpicker")
 			local color = p.default or rgb(255, 0, 0)
 			local h, s, v = color:ToHSV()
 			local b = make_row(p.Parent or self.elements, ROW, true)
@@ -1153,7 +1419,7 @@ function library:window(props)
 		end
 
 		function section_api:Keybind(p)
-			local name = p.Name or p.name or "Keybind"
+			local name = p.Name or p.name or T("ui.keybind")
 			local key = p.default or Enum.KeyCode.Unknown
 			local picking = false
 			local b = make_row(p.Parent or self.elements, ROW, true)
@@ -1166,7 +1432,7 @@ function library:window(props)
 			b.Activated:Connect(function()
 				picking = true
 				win._pickingKey = true
-				chip.Text = "press a key…"
+				set_text(chip, "Text", T("ui.press_key"))
 				chip.TextColor3 = Theme.Accent2
 			end)
 			track(uis.InputBegan:Connect(function(i)
@@ -1174,7 +1440,8 @@ function library:window(props)
 					picking = false
 					task.defer(function() win._pickingKey = false end)
 					key = i.KeyCode
-					chip.Text, chip.TextColor3 = key.Name, Theme.Text
+					set_text(chip, "Text", key.Name)
+					chip.TextColor3 = Theme.Text
 					if p.Callback then p.Callback(key) end
 				end
 			end))
@@ -1185,7 +1452,7 @@ function library:window(props)
 					local ok, e = pcall(function() return Enum.KeyCode[k] end)
 					if ok and e then key = e end
 				elseif typeof(k) == "EnumItem" then key = k end
-				chip.Text = key.Name
+				set_text(chip, "Text", key.Name)
 				if p.Callback then task.spawn(p.Callback, key) end
 			end
 			if p.Premium or p.premium then premium(b) end
@@ -1197,7 +1464,7 @@ function library:window(props)
 		function section_api:Status(p)
 			local holder = new("Frame", { Parent = p.Parent or self.elements, Size = dim2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = nxt() })
 			list(holder, 3)
-			local t = label(holder, { Size = dim2(1, 0, 0, 18), Text = p.Name or p.name or "Status", FontFace = library.bold, LayoutOrder = 0 })
+			local t = label(holder, { Size = dim2(1, 0, 0, 18), Text = p.Name or p.name or T("ui.status"), FontFace = library.bold, LayoutOrder = 0 })
 			on_theme(function() t.TextColor3 = Theme.Accent2 end)
 			local n = 0
 			local stat_api = {}
@@ -1207,10 +1474,10 @@ function library:window(props)
 				local d = new("Frame", { Parent = row, AnchorPoint = Vector2.new(0, 0.5), Position = dim2(0, 2, 0.5, 0), Size = dim2(0, 5, 0, 5), BackgroundColor3 = WHITE })
 				pill(d)
 				on_theme(function() d.BackgroundColor3 = Theme.Accent end)
-				local l = label(row, { Position = dim2(0, 14, 0, 0), Size = dim2(1, -14, 1, 0), Text = tostring(txt), TextColor3 = Theme.Muted, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
-				return { set = function(a, b2) local val = b2 if type(a) ~= "table" then val = a end l.Text = tostring(val) end }
+				local l = label(row, { Position = dim2(0, 14, 0, 0), Size = dim2(1, -14, 1, 0), Text = as_text(txt), TextColor3 = Theme.Muted, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
+				return { set = function(a, b2) local val = b2 if type(a) ~= "table" or is_text(a) then val = a end set_text(l, "Text", as_text(val)) end }
 			end
-			searchable(self, holder, p.Name or p.name or "Status")
+			searchable(self, holder, p.Name or p.name or T("ui.status"))
 			return stat_api
 		end
 
@@ -1218,7 +1485,7 @@ function library:window(props)
 			local list_api = { items = {} }
 			local holder = new("Frame", { Parent = p.Parent or self.elements, Size = dim2(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = nxt() })
 			list(holder, 4)
-			local t = label(holder, { Size = dim2(1, 0, 0, 18), Text = p.Name or p.name or "List", FontFace = library.bold, LayoutOrder = -1 })
+			local t = label(holder, { Size = dim2(1, 0, 0, 18), Text = p.Name or p.name or T("ui.list"), FontFace = library.bold, LayoutOrder = -1 })
 			on_theme(function() t.TextColor3 = Theme.Accent2 end)
 			local function emit()
 				if not p.Callback then return end
@@ -1230,7 +1497,7 @@ function library:window(props)
 				local it = make_row(holder, touch and 34 or 30, false)
 				it:SetAttribute("Item", name)
 				it.LayoutOrder = #list_api.items
-				label(it, { Position = dim2(0, 10, 0, 0), Size = dim2(1, -64, 1, 0), Text = tostring(name), TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
+				label(it, { Position = dim2(0, 10, 0, 0), Size = dim2(1, -64, 1, 0), Text = as_text(name), TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
 				table.insert(list_api.items, it)
 				local function swap(dir)
 					local idx = table.find(list_api.items, it)
@@ -1280,7 +1547,8 @@ function library:window(props)
 
 		function tab:Section(sp)
 			sp = sp or {}
-			local s = setmetatable({ _name = sp.name or sp.Name or "Section" }, { __index = section_api })
+			local s = setmetatable({ _name = sp.name or sp.Name or T("ui.section") }, { __index = section_api })
+			s._id = text_id(s._name)
 			local card = section_shell(sp.side, s._name, sp.icon or sp.Icon)
 			s.elements, s._card = card, card
 			return s
@@ -1288,7 +1556,7 @@ function library:window(props)
 
 		function tab:ViewportSection(vp_props)
 			vp_props = vp_props or {}
-			local v = { _name = vp_props.name or vp_props.Name or "Viewport" }
+			local v = { _name = vp_props.name or vp_props.Name or T("ui.viewport") }
 			local height = math.max(tonumber(vp_props.height or vp_props.Height or vp_props.size or vp_props.Size) or 160, 40)
 			local card = section_shell(vp_props.side, v._name, vp_props.icon or vp_props.Icon)
 			if vp_props.hide_title or vp_props.HideTitle then card:FindFirstChildWhichIsA("Frame").Visible = false end
@@ -1299,7 +1567,7 @@ function library:window(props)
 			local world = new("WorldModel", { Parent = vpf })
 			local cam = new("Camera", { Parent = vpf, FieldOfView = tonumber(vp_props.fov or vp_props.FOV or vp_props.FieldOfView) or 70 })
 			vpf.CurrentCamera = cam
-			local placeholder = label(holder, { Size = dim2(1, -20, 1, 0), Position = dim2(0, 10, 0, 0), Text = vp_props.placeholder or "No objects", TextColor3 = Theme.Muted,
+			local placeholder = label(holder, { Size = dim2(1, -20, 1, 0), Position = dim2(0, 10, 0, 0), Text = vp_props.placeholder or T("ui.no_objects"), TextColor3 = Theme.Muted,
 				TextSize = 12, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 4 })
 			local objects = {}
 			local orbit = { yaw = math.rad(tonumber(vp_props.yaw) or 35), pitch = math.rad(tonumber(vp_props.pitch) or 20), dist = tonumber(vp_props.distance or vp_props.Distance) or 12, center = vp_props.center or Vector3.zero }
@@ -1444,7 +1712,7 @@ function library:window(props)
 	end
 
 	do
-		local st = win:Tab({ name = "UI Settings", icon = "lucide:settings-2", _layoutOrder = 999999, _noAutoSelect = true })
+		local st = win:Tab({ name = T("ui.settings_tab"), icon = "lucide:settings-2", _layoutOrder = 999999, _noAutoSelect = true })
 
 		local function set_accent(a)
 			Theme.Accent, Theme.Accent2 = rgb(a[1], a[2], a[3]), rgb(a[4], a[5], a[6])
@@ -1453,54 +1721,59 @@ function library:window(props)
 			apply_theme()
 		end
 
-		local look = st:Section({ name = "Look", side = "left", icon = "lucide:palette" })
+		local look = st:Section({ name = T("ui.look"), side = "left", icon = "lucide:palette" })
 		local names = {}
 		for _, pr in ipairs(PRESETS) do table.insert(names, pr[1]) end
-		local current = "Ocean"
+		local current = "Coxter"
 		if settings.accent then
 			for _, pr in ipairs(PRESETS) do if table.concat(pr[2], ",") == table.concat(settings.accent, ",") then current = pr[1] end end
 		end
-		look:Dropdown({ name = "Accent", items = names, default = current, NoSave = true, Callback = function(n)
+		look:Dropdown({ name = T("ui.accent"), items = names, format = function(n) return T("preset." .. n) end, default = current, NoSave = true, Callback = function(n)
 			for _, pr in ipairs(PRESETS) do if pr[1] == n then set_accent(pr[2]) end end
 		end })
-		look:Colorpicker({ name = "Custom Accent", default = Theme.Accent, NoSave = true, Callback = function(c)
+		look:Colorpicker({ name = T("ui.custom_accent"), default = Theme.Accent, NoSave = true, Callback = function(c)
 			local h2, s2, v2 = c:ToHSV()
 			local c2 = Color3.fromHSV((h2 + 0.05) % 1, s2 * 0.7, math.min(1, v2 + 0.2))
 			set_accent({ math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255), math.floor(c2.R * 255), math.floor(c2.G * 255), math.floor(c2.B * 255) })
 		end })
-		look:Slider({ name = "Glass Opacity", min = 40, max = 100, default = settings.opacity, decimals = 0, NoSave = true, Callback = function(val)
+		look:Slider({ name = T("ui.opacity"), min = 40, max = 100, default = settings.opacity, decimals = 0, NoSave = true, Callback = function(val)
 			settings.opacity = val
 			main.BackgroundTransparency = 1 - val / 100
 			save_settings()
 		end })
-		look:Toggle({ name = "Blur Game Behind Menu", default = settings.blur, NoSave = true, Callback = function(on)
+		look:Toggle({ name = T("ui.blur"), default = settings.blur, NoSave = true, Callback = function(on)
 			settings.blur = on
 			sync_blur()
 			save_settings()
 		end })
 
-		local controls = st:Section({ name = "Controls", side = "right", icon = "lucide:keyboard" })
-		controls:Keybind({ name = "Toggle Menu", default = toggleKey, NoSave = true, Callback = function(k)
+		local controls = st:Section({ name = T("ui.controls"), side = "right", icon = "lucide:keyboard" })
+		controls:Keybind({ name = T("ui.toggle_menu"), default = toggleKey, NoSave = true, Callback = function(k)
 			toggleKey = k
 			settings.key = k.Name
 			update_hint()
 			save_settings()
 		end })
-		controls:Slider({ name = "UI Scale %", min = 70, max = 130, default = settings.scale, decimals = 0, NoSave = true, Callback = function(val)
+		controls:Slider({ name = T("ui.scale"), min = 70, max = 130, default = settings.scale, decimals = 0, NoSave = true, Callback = function(val)
 			settings.scale = val
 			relayout()
 			save_settings()
 		end })
-		controls:Toggle({ name = "Show EH Open Button", default = (settings.openButton == nil) and uis.TouchEnabled or settings.openButton, NoSave = true, Callback = function(on)
+		controls:Toggle({ name = T("ui.open_button"), default = (settings.openButton == nil) and uis.TouchEnabled or settings.openButton, NoSave = true, Callback = function(on)
 			settings.openButton = on
 			sync_open_button()
 			save_settings()
 		end })
 
-		local mobileSection = st:Section({ name = "Mobile Buttons", side = "left", icon = "lucide:smartphone" })
-		mobileSection:Label({ name = "Pick toggles to get a floating button for each. Drag them anywhere." })
+		local mobileSection = st:Section({ name = T("ui.mobile"), side = "left", icon = "lucide:smartphone" })
+		mobileSection:Label({ name = T("ui.mobile_help") })
 		local floats = {}
 		local function make_float(name, api)
+			local function short()
+				local full = tostring(resolve(name))
+				local cut = utf8.offset(full, 7)
+				return cut and full:sub(1, cut - 1) or full
+			end
 			local fb = new("TextButton", { Parent = screen, Size = dim2(0, 56, 0, 56), BackgroundColor3 = Theme.Window, BackgroundTransparency = 0.15, Text = "", AutoButtonColor = false, ZIndex = 30,
 				Position = dim2(1, -76, 0.3, (function() local n = 0 for _ in pairs(floats) do n += 1 end return n * 64 end)()) })
 			pill(fb)
@@ -1508,7 +1781,7 @@ function library:window(props)
 			local fill = new("Frame", { Parent = fb, Size = dim2(1, 0, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 1, ZIndex = 30 })
 			pill(fill)
 			accent_gradient(fill, 45)
-			local t = label(fb, { Size = dim2(1, -6, 1, 0), Position = dim2(0, 3, 0, 0), Text = name:sub(1, 6), TextSize = 11, FontFace = library.bold, TextXAlignment = Enum.TextXAlignment.Center, TextWrapped = true, ZIndex = 31 })
+			local t = label(fb, { Size = dim2(1, -6, 1, 0), Position = dim2(0, 3, 0, 0), Text = dynamic(short), TextSize = 11, FontFace = library.bold, TextXAlignment = Enum.TextXAlignment.Center, TextWrapped = true, ZIndex = 31 })
 			local function sync()
 				fill.BackgroundTransparency = api.enabled and 0 or 1
 				t.TextColor3 = api.enabled and Theme.Ink or Theme.Text
@@ -1540,28 +1813,31 @@ function library:window(props)
 			for _, name in ipairs(selected) do
 				if not floats[name] then
 					for _, reg in ipairs(win._toggleRegistry) do
-						if reg.name == name or reg.key == name then floats[name] = make_float(reg.name, reg.api) break end
+						if reg.key == name then floats[name] = make_float(reg.name, reg.api) break end
 					end
 				end
 			end
 		end
-		local mobileDropdown = mobileSection:Dropdown({ name = "Floating Toggles", multi = true, items = {}, default = {}, Callback = refresh_floats })
+		local mobileDropdown = mobileSection:Dropdown({ name = T("ui.floating"), multi = true, items = {}, default = {}, Callback = refresh_floats, format = function(key)
+			for _, reg in ipairs(win._toggleRegistry) do
+				if reg.key == key then return reg.name end
+			end
+			return key
+		end })
 		function win:RefreshMobileButtonStates()
 			for _, e in pairs(floats) do e.sync() end
 		end
 		function win:RefreshMobileList()
-			local out, seen = {}, {}
+			local out = {}
 			for _, reg in ipairs(win._toggleRegistry) do
-				if reg.api._configKey and reg.api._configKey:find("^UI Settings::") then continue end
-				table.insert(out, seen[reg.name] and reg.key or reg.name)
-				seen[reg.name] = true
+				if reg.key:sub(1, 15) ~= "ui.settings_tab" then table.insert(out, reg.key) end
 			end
 			mobileDropdown:set_items(out)
 		end
 		win:RefreshMobileList()
 
-		local misc = st:Section({ name = "Misc", side = "right", icon = "lucide:sliders-horizontal" })
-		misc:Button({ name = "Reset UI Settings", Callback = function()
+		local misc = st:Section({ name = T("ui.misc"), side = "right", icon = "lucide:sliders-horizontal" })
+		misc:Button({ name = T("ui.reset"), Callback = function()
 			settings.accent, settings.opacity, settings.blur, settings.scale, settings.openButton, settings.openPos = nil, 90, false, 100, nil, nil
 			save_settings()
 			set_accent(PRESETS[1][2])
@@ -1569,9 +1845,9 @@ function library:window(props)
 			relayout()
 			sync_blur()
 			sync_open_button()
-			library:create_notification({ name = "UI settings reset. Reopen the hub to refresh every control.", duration = 4 })
+			library:create_notification({ name = T("ui.reset_done"), duration = 4 })
 		end })
-		misc:Button({ name = "Close Menu", Callback = function() win.toggle_menu(false) end })
+		misc:Button({ name = T("ui.close_menu"), Callback = function() win.toggle_menu(false) end })
 	end
 
 	relayout()
@@ -1588,14 +1864,15 @@ end
 
 function library:discord_prompt(invite)
 	invite = type(invite) == "string" and invite or library.discord
-	if genv.EzeDiscordShown then return end
-	genv.EzeDiscordShown = true
-	local stamp = "eze_discord_seen.txt"
+	if type(invite) ~= "string" or invite == "" then return end
+	if genv.CoxterDiscordShown then return end
+	genv.CoxterDiscordShown = true
+	local stamp = "coxter_discord_seen.txt"
 	local ok, last = pcall(function() return isfile(stamp) and tonumber(readfile(stamp)) end)
-	if ok and last and os.time() - last < 900 then return end
+	if ok and last and os.time() - last < DISCORD_INTERVAL then return end
 	pcall(writefile, stamp, tostring(os.time()))
 
-	local screen = new("ScreenGui", { Parent = ui_parent, Name = "EzeDiscord", ResetOnSpawn = false, DisplayOrder = 1001, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+	local screen = new("ScreenGui", { Parent = ui_parent, Name = "CoxterDiscord", ResetOnSpawn = false, DisplayOrder = 1001, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
 	local shade = new("Frame", { Parent = screen, Size = dim2(1, 0, 1, 0), BackgroundColor3 = BLACK, BackgroundTransparency = 1, BorderSizePixel = 0 })
 	local card = new("CanvasGroup", { Parent = screen, AnchorPoint = Vector2.new(0.5, 0.5), Position = dim2(0.5, 0, 0.5, 18), Size = dim2(0, 350, 0, 214),
 		BackgroundColor3 = Theme.Window, BackgroundTransparency = 0.04, GroupTransparency = 1 })
@@ -1609,12 +1886,12 @@ function library:discord_prompt(invite)
 	local badge = new("Frame", { Parent = card, Position = dim2(0, 18, 0, 18), Size = dim2(0, 42, 0, 42), BackgroundColor3 = WHITE })
 	corner(badge, dim(0, 12))
 	accent_gradient(badge, 45)
-	label(badge, { Size = dim2(1, 0, 1, 0), Text = "EH", FontFace = library.bold, TextSize = 15, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center })
-	label(card, { Position = dim2(0, 72, 0, 18), Size = dim2(1, -110, 0, 22), Text = "Join the Eze Discord", FontFace = library.bold, TextSize = 17 })
+	label(badge, { Size = dim2(1, 0, 1, 0), Text = "CH", FontFace = library.bold, TextSize = 15, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center })
+	label(card, { Position = dim2(0, 72, 0, 18), Size = dim2(1, -110, 0, 22), Text = T("ui.discord_title"), FontFace = library.bold, TextSize = 17 })
 	local link = label(card, { Position = dim2(0, 72, 0, 41), Size = dim2(1, -110, 0, 18), Text = (invite:gsub("^https?://", "")), TextSize = 13 })
 	on_theme(function() link.TextColor3 = Theme.Accent2 end)
 	label(card, { Position = dim2(0, 18, 0, 76), Size = dim2(1, -36, 0, 54), TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = Theme.Muted, TextSize = 14,
-		Text = "Updates first, help when a script breaks, and script requests. Request your game and it's done in less than 5 days." })
+		Text = T("ui.discord_body") })
 	local closeX = new("TextButton", { Parent = card, AnchorPoint = Vector2.new(1, 0), Position = dim2(1, -10, 0, 10), Size = dim2(0, 28, 0, 28), BackgroundTransparency = 1, Text = "×", TextSize = 22,
 		TextColor3 = Theme.Muted, FontFace = library.font, AutoButtonColor = false })
 	local function button(text, x, w, primary)
@@ -1624,8 +1901,8 @@ function library:discord_prompt(invite)
 		if primary then accent_gradient(b) else edge(b, 0.7) end
 		return b
 	end
-	local copyBtn = button("Copy invite", 18, 200, true)
-	local laterBtn = button("Later", 228, 104, false)
+	local copyBtn = button(T("ui.copy_invite"), 18, 200, true)
+	local laterBtn = button(T("ui.later"), 228, 104, false)
 	local closing = false
 	local function close()
 		if closing then return end
@@ -1635,10 +1912,10 @@ function library:discord_prompt(invite)
 	end
 	copyBtn.Activated:Connect(function()
 		if pcall(setclipboard or toclipboard, invite) then
-			copyBtn.Text = "Copied ✓"
-			library:create_notification({ name = "Discord invite copied", duration = 3 })
+			set_text(copyBtn, "Text", T("ui.copied"))
+			library:create_notification({ name = T("ui.invite_copied"), duration = 3 })
 		else
-			copyBtn.Text = "Copy failed"
+			set_text(copyBtn, "Text", T("ui.copy_failed"))
 		end
 	end)
 	laterBtn.Activated:Connect(close)

@@ -1,17 +1,34 @@
-local function __EzeBoot()
--- Coxter Hub · Illegal Soccer · v1.2.2
+-- Coxter Hub · Illegal Soccer · v1.3.0
 -- Archivo principal de Coxter Hub. El loader apunta a esta versión.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
-local VERSION = "1.2.2"
+
+-- ==========================================================
+-- CONFIGURACIÓN DEL SCRIPT
+-- ==========================================================
+local VERSION = "1.3.0"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
+local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1500"
+local DEFAULT_LANGUAGE = "es"
+local AIMBOT_BIND = "CoxterHubAimbot"
+local FLICK_BIND = "CoxterHubFlickAssist"
+local STAMINA_TAG = "CoxterHub"
+local LABEL_INTERVAL = 0.4
+-- Nombre de estado de la versión anterior: solo se usa para cerrarla antes de cargar.
+local LEGACY_STATE = "EzeIS"
 
+if getgenv().CoxterHub then return end
+getgenv().CoxterHub = true
+
+local S -- estado de esta ejecución; lo usa el cleanup
+
+local function __CoxterBoot()
 local G = getgenv()
-local TOKEN = {}
-G.EzeISToken = TOKEN
-if G.EzeIS and G.EzeIS.Unload then pcall(G.EzeIS.Unload) end
+for _, key in ipairs({ "CoxterHubState", LEGACY_STATE }) do
+	local previous = G[key]
+	if type(previous) == "table" and type(previous.Unload) == "function" then pcall(previous.Unload) end
+end
 if not game:IsLoaded() then game.Loaded:Wait() end
-if G.EzeISToken ~= TOKEN then return end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -58,7 +75,7 @@ local DEFAULTS = {
 	tackleAssist = false, tackleRange = 20,
 	flickAssist = false, flickReach = 10,
 	autoGK = false, gkDive = 12, gkLead = 0.12, gkRange = 70, gkHold = true,
-	language = "es",
+	language = DEFAULT_LANGUAGE,
 	antiLag = false, alEffects = true, alLight = true, alCrowd = false,
 	adapt = true, debug = false,
 }
@@ -72,13 +89,13 @@ cfg.gkRange = math.clamp(cfg.gkRange, 30, 120)
 cfg.language = cfg.language == "en" and "en" or "es"
 local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
 
-local S = {
+S = {
 	conns = {}, restore = {}, cfg = cfg, aimed = 0, dribbles = 0, reaches = 0, tackles = 0,
 	flicks = 0, saves = 0, lastShot = "-", curveSign = 1, charging = false,
 	gkMove = nil, gkSnap = false, flickSnap = false, fps = 60, corrections = 0,
 }
-G.EzeIS = S
-local function alive() return G.EzeIS == S end
+G.CoxterHubState = S
+local function alive() return G.CoxterHubState == S end
 local function traceError(err)
 	local message = tostring(err)
 	local dbg = debug
@@ -88,6 +105,20 @@ local function traceError(err)
 	return message
 end
 local function conn(c) table.insert(S.conns, c) return c end
+
+-- Cleanup: sirve tanto para "Descargar script" como para un arranque fallido.
+function S.Unload()
+	if G.CoxterHubState == S then
+		G.CoxterHubState = nil
+		G.CoxterHub = nil
+	end
+	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
+	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
+	table.clear(S.conns)
+	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
+	table.clear(S.restore)
+	if S.lib then pcall(function() S.lib:Unload() end) end
+end
 local function patch(tbl, key, make)
 	assert(type(tbl) == "table", "No se puede aplicar hook: el modulo " .. tostring(key) .. " no es una tabla")
 	local orig = tbl[key]
@@ -116,6 +147,25 @@ local function myTeam()
 	local ok, t = pcall(Teams.GetCharacterTeamName, LP.Character)
 	return ok and t or nil
 end
+
+-- ==========================================================
+-- BIBLIOTECA DE INTERFAZ E IDIOMA
+-- Se carga antes de instalar hooks: sin ella no se toca el juego.
+-- ==========================================================
+local downloadOk, uiSource = pcall(function() return game:HttpGet(UI_URL) end)
+assert(downloadOk, "No se pudo descargar coxter_ui.lua: " .. tostring(uiSource))
+assert(type(uiSource) == "string" and #uiSource > 1000, "La biblioteca de interfaz llegó vacía o incompleta")
+local compileOk, uiChunk, compileError = pcall(loadstring, uiSource)
+assert(compileOk, "Falló la llamada a loadstring para coxter_ui.lua: " .. tostring(uiChunk))
+assert(type(uiChunk) == "function", "No se pudo compilar coxter_ui.lua: " .. tostring(compileError or uiChunk or "sin detalle del ejecutor"))
+local runOk, Library = xpcall(uiChunk, traceError)
+assert(runOk, "Falló la inicialización de coxter_ui.lua: " .. tostring(Library))
+assert(type(Library) == "table" and type(Library.window) == "function", "coxter_ui.lua no devolvió una biblioteca válida")
+S.lib = Library
+if not alive() then pcall(function() Library:Unload() end) return end
+Library:set_language(cfg.language)
+local function T(key, ...) return Library:T(key, ...) end
+local function text(value) return Library:Resolve(value) end
 
 -- ==========================================================
 -- CACHÉS
@@ -492,14 +542,14 @@ local function watchShot(origin, target, n, curve)
 		if best then
 			local off = best - target
 			local short = (best - target):Dot(n)
-			msg = string.format(L("%s, más cerca a %.1f studs (lado %.1f, altura %.1f), curva %s", "%s, closest at %.1f studs (side %.1f, height %.1f), curve %s"),
-				short > 1 and string.format(L("se detuvo %.0f studs antes (atajada o poste)", "stopped %.0f studs short (save or post)"), short) or L("llegó a la profundidad del objetivo", "reached the target depth"),
-				bestD, off:Dot(right), off.Y, curve and string.format("%.2f", curve) or L("ninguna", "none"))
+			msg = T("shot.summary",
+				short > 1 and T("shot.short", short) or T("shot.reached"),
+				bestD, off:Dot(right), off.Y, curve and string.format("%.2f", curve) or T("shot.nocurve"))
 		else
-			msg = L("sin datos del balón", "no ball data")
+			msg = T("shot.nodata")
 		end
 		S.lastShot = msg
-		logLine(os.date("%H:%M:%S ") .. msg)
+		logLine(os.date("%H:%M:%S ") .. text(msg))
 	end)
 end
 
@@ -555,7 +605,7 @@ task.spawn(function()
 	while alive() and not S.chargeHooked do
 		local ok, result = xpcall(hookCharge, traceError)
 		if not ok then
-			warn("[Illegal Soccer Hub] hookCharge: " .. tostring(result))
+			warn("[Coxter Hub] hookCharge: " .. tostring(result))
 		end
 		S.chargeHooked = ok and result == true
 		if not S.chargeHooked then task.wait(3) end
@@ -570,7 +620,6 @@ end
 -- ==========================================================
 -- BINDS DINÁMICOS
 -- ==========================================================
-local AIMBOT_BIND = "EzeISAimbot"
 local aimbotBound = false
 local function aimbotStep()
 	if not cfg.aimbot or not S.charging then return end
@@ -590,7 +639,6 @@ local function setAimbotBind(on)
 	end
 end
 
-local FLICK_BIND = "EzeISFlickAssist"
 local flickBound = false
 local flickStep
 local function setFlickBind(on)
@@ -636,7 +684,7 @@ for _, name in ipairs({ "Start", "Update", "LockAim", "Release", "Send" }) do
 						if type(cmd) == "table" and cmd.Kind == Cmds.Kinds.RainbowFlick then
 							S.flickUntil, S.flickSnapped = os.clock() + 2.2, false
 							if cfg.flickAssist then setFlickBind(true) end
-							logLine("flick detectado")
+							logLine(text(T("log.flick")))
 						end
 					elseif name == "Release" then
 						S.charging = false
@@ -658,9 +706,9 @@ patch(Proto, "Cancel", function(orig)
 end)
 
 local function applyStamina()
-	pcall(SprintC.SetUnlimitedStamina, "EzeHub", cfg.infStamina and alive())
+	pcall(SprintC.SetUnlimitedStamina, STAMINA_TAG, cfg.infStamina and alive())
 end
-table.insert(S.restore, function() pcall(SprintC.SetUnlimitedStamina, "EzeHub", false) end)
+table.insert(S.restore, function() pcall(SprintC.SetUnlimitedStamina, STAMINA_TAG, false) end)
 
 patch(AM, "GetBaseWalkSpeed", function(orig)
 	return function(char, ...)
@@ -919,7 +967,7 @@ local function gkTick()
 	local owned = Renderer.GetOwnedUserId() == LP.UserId
 	if owned and not GK.owned and distGoal < 14 then S.saves += 1 end
 	GK.owned = owned
-	if owned then S.gkMove = nil GK.info = L("balón en posesión", "ball in possession") return end
+	if owned then S.gkMove = nil GK.info = T("gk.owned") return end
 
 	local approaching = false
 	local st = Renderer.GetMovementState()
@@ -952,7 +1000,7 @@ local function gkTick()
 			GK.lastDive = os.clock()
 			gkDive()
 		end
-		GK.info = string.format(L("tiro en %.2fs | lateral %.1f/%.0f", "shot in %.2fs | lateral %.1f/%.0f"), tHit, lateralReach, cfg.gkDive)
+		GK.info = T("gk.shot", tHit, lateralReach, cfg.gkDive)
 		return
 	end
 
@@ -962,7 +1010,7 @@ local function gkTick()
 		local off = Vector3.new(hold.X - root.Position.X, 0, hold.Z - root.Position.Z)
 		if off.Magnitude > 3 then S.gkMove = off.Unit end
 	end
-	GK.info = string.format(L("balón a %.0f studs", "ball %.0f studs away"), distGoal)
+	GK.info = T("gk.distance", distGoal)
 end
 
 -- ==========================================================
@@ -1065,7 +1113,7 @@ table.insert(S.restore, function() alToggle(false) end)
 -- ==========================================================
 local tasks = {}
 local function every(dt, fn, name)
-	local t = { dt = dt, next = 0, fn = fn, name = name or "tarea programada", lastError = nil }
+	local t = { dt = dt, next = 0, fn = fn, name = name or "task", lastError = nil }
 	table.insert(tasks, t)
 	return t
 end
@@ -1080,14 +1128,15 @@ local function heartbeat(dt)
 			local ok, err = xpcall(t.fn, traceError)
 			if not ok and t.lastError ~= tostring(err) then
 				t.lastError = tostring(err)
-				warn("[Coxter Hub] Error en " .. t.name .. ": " .. t.lastError)
+				warn("[Coxter Hub] " .. text(T("err.task", t.name, t.lastError)))
 			end
 		end
 	end
 end
 conn(RunService.Heartbeat:Connect(heartbeat))
 
-local gkTask = every(0.05, function()
+local gkTask
+gkTask = every(0.05, function()
 	if not cfg.autoGK then return end
 	gkTick()
 	if cfg.adapt then
@@ -1101,201 +1150,194 @@ end, "Auto GK")
 every(0.05, function() if cfg.autoDribble then tryDribble(nil) end end, "Auto Dribble")
 every(1, function() if cfg.reach then reachTick() end end, "Reach")
 
-conn(RS.Remotes.Characters.MovementCorrection.OnClientEvent:Connect(function()
-	S.corrections += 1
-	logLine(string.format("corrección del servidor (reach %s, gk %s)", tostring(cfg.reach), tostring(cfg.autoGK)))
-end))
+pcall(function()
+	conn(RS.Remotes.Characters.MovementCorrection.OnClientEvent:Connect(function()
+		S.corrections += 1
+		logLine(text(T("log.correction", tostring(cfg.reach), tostring(cfg.autoGK))))
+	end))
+end)
 
 -- ==========================================================
 -- INTERFAZ
 -- ==========================================================
-local __uiDownloadOk, __uiSource = pcall(function()
-	return game:HttpGet("https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1425")
-end)
-assert(__uiDownloadOk, "No se pudo descargar eze_ui.lua: " .. tostring(__uiSource))
-assert(type(__uiSource) == "string" and #__uiSource > 1000, "La biblioteca de interfaz llegó vacía o incompleta")
-local __uiCompileOk, __uiChunk, __uiCompileError = pcall(loadstring, __uiSource)
-assert(__uiCompileOk, "Falló la llamada a loadstring para eze_ui.lua: " .. tostring(__uiChunk))
-assert(type(__uiChunk) == "function", "No se pudo compilar eze_ui.lua: " .. tostring(__uiCompileError or __uiChunk or "sin detalle del ejecutor"))
-local __uiRunOk, Library = xpcall(__uiChunk, traceError)
-assert(__uiRunOk, "Falló la inicialización de eze_ui.lua: " .. tostring(Library))
-assert(type(Library) == "table" and type(Library.window) == "function", "eze_ui.lua no devolvió una biblioteca válida")
-if not alive() then pcall(function() Library:Unload() end) return end
-S.lib = Library
-
 local function refreshSpeed()
 	pcall(MovementC.SetMultiplier, "CoxterHubRefresh", { WalkSpeed = 1 })
 	pcall(MovementC.ClearMultiplier, "CoxterHubRefresh")
 end
+local controls = {} -- clave de cfg -> control, para sincronizar al restablecer
 local function setCfg(key, after)
 	return function(v)
 		if cfg[key] ~= v then cfg[key] = v saveCfg() end
 		if after then after() end
 	end
 end
-local function toggle(sec, name, key, after)
-	return sec:Toggle({ name = name, default = cfg[key], Callback = setCfg(key, after) })
+local function toggle(sec, textKey, key, after)
+	controls[key] = sec:Toggle({ name = T(textKey), default = cfg[key], Callback = setCfg(key, after) })
 end
+local function slider(sec, textKey, key, min, max, decimals, after)
+	controls[key] = sec:Slider({ name = T(textKey), min = min, max = max, default = cfg[key], decimals = decimals, Callback = setCfg(key, after) })
+end
+local function note(sec, textKey) sec:Label({ name = T(textKey) }) end
 local function liveLabel(sec, getText)
-	local l = sec:Label({ name = getText() })
+	local l = sec:Label({ name = Library:Dynamic(getText) })
 	task.spawn(function()
 		while alive() do
-			pcall(l.set, getText())
-			task.wait(0.4)
+			pcall(l.set, Library:Dynamic(getText))
+			task.wait(LABEL_INTERVAL)
 		end
 	end)
 end
 
-local function L(es, en) return cfg.language == "en" and en or es end
-local CORNER = {
-	["Away From Keeper"] = L("Lejos del portero", "Away from keeper"),
-	["Far Corner"] = L("Esquina lejana", "Far corner"),
-	["Near Corner"] = L("Esquina cercana", "Near corner"),
+-- Valores internos de las listas (no cambian con el idioma).
+local CHOICES = {
+	corner = { prefix = "corner.", items = { "Away From Keeper", "Far Corner", "Near Corner" } },
+	height = { prefix = "height.", items = { "Top", "Low" } },
+	curveStyle = { prefix = "style.", items = { "Into Corner", "Around Post" } },
+	curveMode = { prefix = "mode.", items = { "Auto", "Left", "Right", "Random" } },
 }
-local HEIGHT = { ["Top"] = L("Arriba", "High"), ["Low"] = L("Abajo", "Low") }
-local STYLE = { ["Into Corner"] = L("Hacia la esquina", "Into corner"), ["Around Post"] = L("Alrededor del poste", "Around the post") }
-local MODE = { ["Auto"] = L("Automática (esquina)", "Automatic (corner)"), ["Left"] = L("Izquierda", "Left"), ["Right"] = L("Derecha", "Right"), ["Random"] = L("Aleatoria", "Random") }
-local function rev(map) local r = {} for k, v in pairs(map) do r[v] = k end return r end
-local CORNER_R, HEIGHT_R, STYLE_R, MODE_R = rev(CORNER), rev(HEIGHT), rev(STYLE), rev(MODE)
-
--- Migra valores traducidos guardados por versiones anteriores.
-cfg.corner = CORNER_R[cfg.corner] or (CORNER[cfg.corner] and cfg.corner) or DEFAULTS.corner
-cfg.height = HEIGHT_R[cfg.height] or (HEIGHT[cfg.height] and cfg.height) or DEFAULTS.height
-cfg.curveStyle = STYLE_R[cfg.curveStyle] or (STYLE[cfg.curveStyle] and cfg.curveStyle) or DEFAULTS.curveStyle
-cfg.curveMode = MODE_R[cfg.curveMode] or (MODE[cfg.curveMode] and cfg.curveMode) or DEFAULTS.curveMode
-
-local function dropFor(map)
-	local list = {}
-	for _, v in pairs(map) do table.insert(list, v) end
-	table.sort(list)
-	return list
+-- Migra valores guardados como texto traducido por versiones anteriores.
+for key, choice in pairs(CHOICES) do
+	if not table.find(choice.items, cfg[key]) then
+		local found
+		for _, item in ipairs(choice.items) do
+			local entry = Library.Strings[choice.prefix .. item]
+			if entry and (entry[1] == cfg[key] or entry[2] == cfg[key]) then found = item break end
+		end
+		cfg[key] = found or DEFAULTS[key]
+	end
 end
-local function mapDrop(sec, name, items, current, key, reverseMap)
-	sec:Dropdown({
-		name = name,
-		items = items,
-		default = current,
-		Callback = function(v)
-			cfg[key] = reverseMap and reverseMap[v] or v
-			saveCfg()
-		end,
+local function choiceDrop(sec, textKey, key)
+	local choice = CHOICES[key]
+	controls[key] = sec:Dropdown({
+		name = T(textKey),
+		items = choice.items,
+		default = cfg[key],
+		format = function(item) return T(choice.prefix .. item) end,
+		Callback = setCfg(key),
 	})
 end
 
-if type(Library.Splash) == "function" then pcall(Library.Splash, Library, { name = "COXTER HUB", subtitle = "PURPLE  /  SILVER", status = L("INICIANDO", "INITIALIZING") }) end
+if type(Library.Splash) == "function" then pcall(Library.Splash, Library, { name = "COXTER HUB", subtitle = "PURPLE  /  SILVER", status = T("ui.initializing") }) end
+if not alive() then return end
 local win = Library:window({ name = "Coxter Hub", badge = "CH", watermark = "PURPLE × SILVER" })
 assert(type(win) == "table" and type(win.Tab) == "function", "La biblioteca no pudo crear la ventana")
 
-local asist = win:Tab({ name = L("Asistencia", "Assist"), icon = "lucide:crosshair" })
-local sa = asist:Section({ name = L("Puntería", "Aiming"), side = "left" })
-toggle(sa, L("Aim silencioso", "Silent aim"), "silentAim")
-mapDrop(sa, L("Esquina", "Corner"), dropFor(CORNER), CORNER[cfg.corner], "corner", CORNER_R)
-mapDrop(sa, L("Altura", "Height"), dropFor(HEIGHT), HEIGHT[cfg.height], "height", HEIGHT_R)
-sa:Slider({ name = L("Margen interior de la esquina", "Corner inset"), min = 1, max = 8, default = cfg.inset, decimals = 1, Callback = setCfg("inset") })
-sa:Label({ name = L("Los tiros van a una esquina de la portería que miras, apuntes donde apuntes.", "Shots are directed to a corner of the goal you are facing, regardless of your aim.") })
-toggle(sa, L("Aimbot de portería (cámara)", "Goal aimbot (camera)"), "aimbot")
-sa:Label({ name = L("Mientras cargas el tiro, la cámara se fija en la esquina elegida.", "While charging a shot, the camera locks onto the selected corner.") })
+local asist = win:Tab({ name = T("tab.assist"), icon = "lucide:crosshair" })
+local sa = asist:Section({ name = T("sec.aim"), side = "left" })
+toggle(sa, "aim.silent", "silentAim")
+choiceDrop(sa, "aim.corner", "corner")
+choiceDrop(sa, "aim.height", "height")
+slider(sa, "aim.inset", "inset", 1, 8, 1)
+note(sa, "aim.help")
+toggle(sa, "aim.aimbot", "aimbot")
+note(sa, "aim.aimbot_help")
 
-local bl = asist:Section({ name = L("Balón y defensa", "Ball & defense"), side = "right" })
-toggle(bl, L("Auto regate", "Auto dribble"), "autoDribble")
-bl:Slider({ name = L("Rango de detección de barrida", "Slide detection range"), min = 5, max = 25, default = cfg.dribbleRange, decimals = 1, Callback = setCfg("dribbleRange") })
-bl:Label({ name = L("Regatea en el instante en que un rival se barre hacia ti mientras tienes el balón.", "Automatically dribbles when an opponent slides toward you while you have the ball.") })
-toggle(bl, L("Alcance extendido del balón", "Extended ball reach"), "reach", setGuard)
-bl:Slider({ name = L("Distancia de alcance", "Reach distance"), min = 3, max = 5, default = cfg.reachDist, decimals = 1, Callback = setCfg("reachDist") })
-bl:Label({ name = L("Te adelanta hasta 2 studs hacia balones sueltos, una vez por segundo. Puede causar tirones.", "Moves you up to 2 studs toward loose balls once per second. May cause brief movement corrections.") })
-toggle(bl, L("Asistencia de volea (flick)", "Volley assist (flick)"), "flickAssist")
-bl:Slider({ name = L("Alcance del flick", "Flick reach"), min = 3, max = 16, default = cfg.flickReach, decimals = 1, Callback = setCfg("flickReach") })
-bl:Label({ name = L("Tras un flick te lleva bajo el balón justo antes de que baje, solo si ambos estáis en el aire.", "After a flick, moves you under the ball just before it drops, only while both are airborne.") })
-toggle(bl, L("Asistencia de barrida", "Slide tackle assist"), "tackleAssist")
-bl:Slider({ name = L("Rango de barrida", "Slide tackle range"), min = 8, max = 23, default = cfg.tackleRange, decimals = 1, Callback = setCfg("tackleRange") })
-bl:Label({ name = L("Dirige tu barrida hacia donde estará el que lleva el balón.", "Aims your slide tackle toward the ball carrier’s predicted position.") })
-liveLabel(bl, function() return string.format(L("Regates %d | Alcances %d | Barridas %d | Flicks %d", "Dribbles %d | Reaches %d | Tackles %d | Flicks %d"), S.dribbles, S.reaches, S.tackles, S.flicks) end)
+local bl = asist:Section({ name = T("sec.ball"), side = "right" })
+toggle(bl, "ball.dribble", "autoDribble")
+slider(bl, "ball.dribble_range", "dribbleRange", 5, 25, 1)
+note(bl, "ball.dribble_help")
+toggle(bl, "ball.reach", "reach", setGuard)
+slider(bl, "ball.reach_dist", "reachDist", 3, 5, 1)
+note(bl, "ball.reach_help")
+toggle(bl, "ball.flick", "flickAssist")
+slider(bl, "ball.flick_reach", "flickReach", 3, 16, 1)
+note(bl, "ball.flick_help")
+toggle(bl, "ball.tackle", "tackleAssist")
+slider(bl, "ball.tackle_range", "tackleRange", 8, 23, 1)
+note(bl, "ball.tackle_help")
+liveLabel(bl, function() return T("ball.counters", S.dribbles, S.reaches, S.tackles, S.flicks) end)
 
-local mv = asist:Section({ name = L("Movimiento", "Movement"), side = "left" })
-toggle(mv, L("Stamina infinita", "Infinite stamina"), "infStamina", applyStamina)
-toggle(mv, L("Velocidad (jugador de campo)", "Outfield speed"), "speedOn", refreshSpeed)
-mv:Slider({ name = L("Multiplicador en campo", "Outfield multiplier"), min = 1, max = 3, default = cfg.speed, decimals = 2, Callback = setCfg("speed", refreshSpeed) })
-toggle(mv, L("Velocidad (portero)", "Goalkeeper speed"), "gkSpeedOn", refreshSpeed)
-mv:Slider({ name = L("Multiplicador de portero", "Goalkeeper multiplier"), min = 1, max = 3, default = cfg.gkSpeed, decimals = 2, Callback = setCfg("gkSpeed", refreshSpeed) })
-mv:Label({ name = L("Probado por el autor: 1.5x sin tirones, 2x con uno cada 40s aprox.", "Author-tested: 1.5x with no stutters; around one correction every 40 seconds at 2x.") })
+local mv = asist:Section({ name = T("sec.movement"), side = "left" })
+toggle(mv, "mv.stamina", "infStamina", applyStamina)
+toggle(mv, "mv.speed", "speedOn", refreshSpeed)
+slider(mv, "mv.speed_mult", "speed", 1, 3, 2, refreshSpeed)
+toggle(mv, "mv.gk_speed", "gkSpeedOn", refreshSpeed)
+slider(mv, "mv.gk_mult", "gkSpeed", 1, 3, 2, refreshSpeed)
+note(mv, "mv.help")
 
-local cv = win:Tab({ name = L("Curvas", "Curve"), icon = "lucide:wind" })
-local cvs = cv:Section({ name = L("Curva del balón", "Ball curve"), side = "left" })
-toggle(cvs, L("Curva hacia las esquinas", "Curve toward corners"), "curve")
-cvs:Slider({ name = L("Intensidad", "Strength"), min = 0.1, max = 1, default = cfg.curveAmount, decimals = 2, Callback = setCfg("curveAmount") })
-mapDrop(cvs, L("Estilo", "Style"), dropFor(STYLE), STYLE[cfg.curveStyle], "curveStyle", STYLE_R)
-mapDrop(cvs, L("Dirección", "Direction"), dropFor(MODE), MODE[cfg.curveMode], "curveMode", MODE_R)
-cvs:Label({ name = L("Funciona sola: no necesita Aim silencioso ni Aimbot.", "Works independently: Silent Aim and Aimbot are not required.") })
-liveLabel(cvs, function() return L("Último tiro: ", "Last shot: ") .. S.lastShot end)
-liveLabel(cvs, function() return L("Tiros con asistencia: ", "Assisted shots: ") .. S.aimed end)
+local cv = win:Tab({ name = T("tab.curve"), icon = "lucide:wind" })
+local cvs = cv:Section({ name = T("sec.curve"), side = "left" })
+toggle(cvs, "curve.enable", "curve")
+slider(cvs, "curve.strength", "curveAmount", 0.1, 1, 2)
+choiceDrop(cvs, "curve.style", "curveStyle")
+choiceDrop(cvs, "curve.direction", "curveMode")
+note(cvs, "curve.help")
+liveLabel(cvs, function() return T("curve.last", S.lastShot) end)
+liveLabel(cvs, function() return T("curve.assisted", S.aimed) end)
 
-local gkTab = win:Tab({ name = L("Portero", "Goalkeeper"), icon = "lucide:shield" })
-local gks = gkTab:Section({ name = L("Auto portero", "Auto goalkeeper"), side = "left" })
-toggle(gks, L("Auto portero (detener tiros)", "Auto goalkeeper (save shots)"), "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
-gks:Slider({ name = L("Distancia de estirada", "Dive reach"), min = 3, max = 24, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
-gks:Slider({ name = L("Anticipación (ping)", "Lead time (ping)"), min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
-gks:Slider({ name = L("Rango de detección", "Detection range"), min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
-toggle(gks, L("Mantener posición en la línea", "Hold goal-line position"), "gkHold")
-gks:Label({ name = L("Solo actúa si eres portero. Predice el cruce del balón y usa la estirada nativa del juego, sin simular teclas.", "Only works when you are goalkeeper. Predicts the ball crossing and uses the game’s native dive without simulating keys.") })
-local gki = gkTab:Section({ name = L("Estado", "Status"), side = "right" })
-liveLabel(gki, function() return L("Portero: ", "Goalkeeper: ") .. (isGoalkeeper() and L("sí", "yes") or L("no", "no")) end)
-liveLabel(gki, function() return L("Balón: ", "Ball: ") .. GK.info end)
-liveLabel(gki, function() return L("Paradas: ", "Saves: ") .. S.saves end)
+local gkTab = win:Tab({ name = T("tab.gk"), icon = "lucide:shield" })
+local gks = gkTab:Section({ name = T("sec.autogk"), side = "left" })
+toggle(gks, "gk.enable", "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
+slider(gks, "gk.dive", "gkDive", 3, 24, 1)
+slider(gks, "gk.lead", "gkLead", 0, 0.4, 2)
+slider(gks, "gk.range", "gkRange", 30, 120, 0)
+toggle(gks, "gk.hold", "gkHold")
+note(gks, "gk.help")
+local gki = gkTab:Section({ name = T("sec.gk_status"), side = "right" })
+liveLabel(gki, function() return T("gk.is", isGoalkeeper() and T("common.yes") or T("common.no")) end)
+liveLabel(gki, function() return T("gk.ball", GK.info) end)
+liveLabel(gki, function() return T("gk.saves", S.saves) end)
 
-local pf = win:Tab({ name = L("Rendimiento", "Performance"), icon = "lucide:gauge" })
-local als = pf:Section({ name = L("Anti-lag visual", "Visual anti-lag"), side = "left" })
-toggle(als, L("Anti-lag visual", "Visual anti-lag"), "antiLag", function() alToggle(cfg.antiLag) end)
-toggle(als, L("Reducir partículas y efectos", "Reduce particles and effects"), "alEffects", function() if cfg.antiLag then alToggle(false) alToggle(true) end end)
-toggle(als, L("Reducir luces, sombras y niebla", "Reduce lights, shadows and fog"), "alLight", function() if cfg.antiLag then alToggle(false) alToggle(true) end end)
-toggle(als, L("Ocultar público", "Hide crowd"), "alCrowd", function() if cfg.antiLag then alToggle(false) alToggle(true) end end)
-als:Label({ name = L("No toca balón, jugadores ni geometría de juego. Todo se restaura al desactivar.", "Does not modify the ball, players, or map geometry. Everything is restored when disabled.") })
-local ins = pf:Section({ name = L("Anti-lag interno", "Internal optimization"), side = "right" })
-toggle(ins, L("Frecuencia adaptativa", "Adaptive update rate"), "adapt")
-toggle(ins, L("Registro de depuración", "Debug logging"), "debug")
-liveLabel(ins, function() return string.format(L("FPS medidos: %d", "Measured FPS: %d"), math.floor(S.fps + 0.5)) end)
-liveLabel(ins, function() return string.format(L("Tareas: %d | Correcciones: %d", "Tasks: %d | Corrections: %d"), #tasks, S.corrections) end)
+local function restartAntiLag() if cfg.antiLag then alToggle(false) alToggle(true) end end
+local pf = win:Tab({ name = T("tab.performance"), icon = "lucide:gauge" })
+local als = pf:Section({ name = T("sec.antilag"), side = "left" })
+toggle(als, "pf.antilag", "antiLag", function() alToggle(cfg.antiLag) end)
+toggle(als, "pf.effects", "alEffects", restartAntiLag)
+toggle(als, "pf.lights", "alLight", restartAntiLag)
+toggle(als, "pf.crowd", "alCrowd", restartAntiLag)
+note(als, "pf.help")
+local ins = pf:Section({ name = T("sec.internal"), side = "right" })
+toggle(ins, "pf.adaptive", "adapt")
+toggle(ins, "pf.debug", "debug")
+liveLabel(ins, function() return T("pf.fps", math.floor(S.fps + 0.5)) end)
+liveLabel(ins, function() return T("pf.tasks", #tasks, S.corrections) end)
 
-local cf = win:Tab({ name = L("Configuración", "Settings"), icon = "lucide:settings" })
-local cfs = cf:Section({ name = L("Script", "Script"), side = "left" })
-cfs:Label({ name = L("v" .. VERSION .. " - Control derecho abre y cierra la interfaz", "v" .. VERSION .. " - Right Control opens and closes the interface") })
-cfs:Dropdown({
-	name = L("Idioma", "Language"),
-	items = { "Español", "English" },
-	default = cfg.language == "en" and "English" or "Español",
+local settingsTab = win:Tab({ name = T("tab.settings"), icon = "lucide:settings" })
+local cfs = settingsTab:Section({ name = T("sec.script"), side = "left" })
+cfs:Label({ name = T("set.version", VERSION) })
+local function applyLanguage(lang)
+	cfg.language = lang == "en" and "en" or "es"
+	Library:set_language(cfg.language)
+	saveCfg()
+end
+controls.language = cfs:Dropdown({
+	name = T("set.language"),
+	items = { "es", "en" },
+	default = cfg.language,
+	format = function(item) return T("lang." .. item) end,
 	Callback = function(value)
-		cfg.language = value == "English" and "en" or "es"
-		saveCfg()
-		Library:create_notification({
-			name = L("Idioma guardado. Reinicia Coxter Hub para aplicar el cambio.", "Language saved. Restart Coxter Hub to apply it."),
-			duration = 4,
-		})
+		if value == cfg.language then return end
+		applyLanguage(value)
+		Library:create_notification({ name = T("set.language_changed"), duration = 3 })
 	end,
 })
-cfs:Button({ name = L("Guardar configuración", "Save settings"), Callback = function() saveCfg() Library:create_notification({ name = L("Configuración guardada", "Settings saved"), duration = 3 }) end })
-cfs:Button({ name = L("Restablecer valores", "Reset settings"), Callback = function()
+cfs:Button({ name = T("set.save"), Callback = function() saveCfg() Library:create_notification({ name = T("set.saved"), duration = 3 }) end })
+cfs:Button({ name = T("set.reset"), Callback = function()
 	for k, v in pairs(DEFAULTS) do cfg[k] = v end
 	saveCfg()
+	applyLanguage(cfg.language)
+	for key, control in pairs(controls) do pcall(function() control:set(DEFAULTS[key]) end) end
 	refreshSpeed()
 	applyStamina()
 	setGuard()
-	alToggle(false)
-	if cfg.antiLag then alToggle(true) end
-	Library:create_notification({ name = L("Valores restablecidos, reabre la interfaz", "Settings reset. Reopen the interface."), duration = 4 })
+	alToggle(cfg.antiLag)
+	Library:create_notification({ name = T("set.reset_done"), duration = 4 })
 end })
-cfs:Button({ name = L("Descargar script", "Unload script"), Callback = function() S.Unload() end })
-
-function S.Unload()
-	if G.EzeIS == S then G.EzeIS = nil end
-	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
-	alToggle(false)
-	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
-	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
-	pcall(function() Library:Unload() end)
-end
+cfs:Button({ name = T("set.unload"), Callback = function() S.Unload() end })
 
 applyStamina()
 setGuard()
-Library:create_notification({ name = L("Coxter Hub cargado - Control derecho para la interfaz", "Coxter Hub loaded - Right Control for the interface"), duration = 4 })
+Library:create_notification({ name = T("set.loaded"), duration = 4 })
 end
 
-__EzeBoot()
+-- ==========================================================
+-- ARRANQUE Y CLEANUP ANTE FALLOS
+-- ==========================================================
+local booted, bootError = xpcall(__CoxterBoot, function(err)
+	return debug and debug.traceback and debug.traceback(tostring(err), 2) or tostring(err)
+end)
+if not booted then
+	if S and S.Unload then pcall(S.Unload) end
+	getgenv().CoxterHub = nil
+	warn("[Coxter Hub] " .. tostring(bootError))
+end
