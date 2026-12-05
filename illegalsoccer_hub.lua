@@ -747,9 +747,36 @@ patch(CharCtl, "GetMoveCommand", function(orig)
 		return orig(char, ...)
 	end
 end)
+-- Leer el vector del PlayerModule sin modificar sus controles.
+-- Si no podemos leerlo, Auto GK cede el control en vez de arriesgarse a bloquear el joystick.
+local playerControls, playerControlsRetryAt = nil, 0
+local function readPlayerMoveVector()
+	if not playerControls and os.clock() >= playerControlsRetryAt then
+		playerControlsRetryAt = os.clock() + 2
+		local playerScripts = LP:FindFirstChild("PlayerScripts")
+		local playerModule = playerScripts and playerScripts:FindFirstChild("PlayerModule")
+		if playerModule then
+			local okModule, module = pcall(require, playerModule)
+			if okModule and type(module) == "table" and type(module.GetControls) == "function" then
+				local okControls, controls = pcall(module.GetControls, module)
+				if okControls and controls and type(controls.GetMoveVector) == "function" then
+					playerControls = controls
+				end
+			end
+		end
+	end
+	if not playerControls then return nil end
+	local ok, vector = pcall(playerControls.GetMoveVector, playerControls)
+	if not ok or typeof(vector) ~= "Vector3" then return nil end
+	return Vector3.new(vector.X, 0, vector.Z)
+end
+
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
-		if S.gkMove and char == LP.Character then return S.gkMove end
+		if S.gkMove and cfg.autoGK and char == LP.Character then
+			local manualMove = readPlayerMoveVector()
+			if manualMove and manualMove.Magnitude <= 0.08 then return S.gkMove end
+		end
 		return orig(char, ...)
 	end
 end)
@@ -861,49 +888,61 @@ local function goalFrame(g, fromPos)
 	}
 end
 
-local function predictIntercept(gf, bw)
+local function predictIntercept(gf, bw, movementState)
 	local p0 = Renderer.GetPosition()
-	local st = Renderer.GetMovementState()
-	if not p0 or type(st) ~= "table" then return nil end
+	local st = movementState
+	if not st then st = Renderer.GetMovementState() end
+	if typeof(p0) ~= "Vector3" or type(st) ~= "table" then return nil end
 	local now = workspace:GetServerTimeNow()
 	local prev = p0
+	local step = 0.045
 	local horizon = math.clamp(1.1 + cfg.gkLead, 0.5, 1.6)
-	local steps = math.ceil(horizon / 0.045)
+	local steps = math.ceil(horizon / step)
 	for i = 1, steps do
-		local ok, s = pcall(Physics.GetStateAtTime, st, now + i * 0.045, bw)
-		local p = ok and s and s.Position or nil
-		if p then
-			local before = (prev - gf.mouth):Dot(gf.n)
-			local after = (p - gf.mouth):Dot(gf.n)
-			if before > 0 and after <= 0 then
-				local hit = prev:Lerp(p, before / math.max(before - after, 1e-4))
-				local lateral = (hit - gf.mouth):Dot(gf.wAxis)
-				if math.abs(lateral) <= gf.wHalf + 1.5 and hit.Y <= gf.top + 1.5 then return hit, i * 0.045, lateral end
-				return nil
-			end
-			prev = p
+		local ok, state = pcall(Physics.GetStateAtTime, st, now + i * step, bw)
+		local p = ok and state and state.Position or nil
+		if typeof(p) ~= "Vector3" then break end
+		local before = (prev - gf.mouth):Dot(gf.n)
+		local after = (p - gf.mouth):Dot(gf.n)
+		if before > 0 and after <= 0 then
+			local alpha = math.clamp(before / math.max(before - after, 1e-4), 0, 1)
+			local hit = prev:Lerp(p, alpha)
+			local lateral = (hit - gf.mouth):Dot(gf.wAxis)
+			local inMouth = math.abs(lateral) <= gf.wHalf + 1.5
+				and hit.Y >= gf.bottom - 1.5 and hit.Y <= gf.top + 1.5
+			if inMouth then return hit, ((i - 1) + alpha) * step, lateral end
+			return nil
 		end
+		prev = p
 	end
 	return nil
 end
 
-local function gkDive(side)
-	local key = side >= 0 and Enum.KeyCode.E or Enum.KeyCode.Q
-	if type(keypress) == "function" then
-		pcall(keypress, key)
-		task.delay(0.16, function() if type(keyrelease) == "function" then pcall(keyrelease, key) end end)
-		return
+local function setGKDirection(offset, fast)
+	local distance = offset.Magnitude
+	if distance <= 0.7 then S.gkMove = nil return distance end
+	local desired = offset.Unit
+	if S.gkMove then
+		local blend = S.gkMove:Lerp(desired, fast and 0.7 or 0.35)
+		S.gkMove = blend.Magnitude > 1e-3 and blend.Unit or desired
+	else
+		S.gkMove = desired
 	end
-	pcall(function()
-		local vim = game:GetService("VirtualInputManager")
-		vim:SendKeyEvent(true, key, false, game)
-		task.delay(0.16, function() pcall(function() vim:SendKeyEvent(false, key, false, game) end) end)
-	end)
+	return distance
+end
+
+local function gkHomePoint(gf, ballPosition)
+	local lateral = 0
+	if typeof(ballPosition) == "Vector3" then
+		lateral = (ballPosition - gf.mouth):Dot(gf.wAxis) * 0.25
+	end
+	lateral = math.clamp(lateral, -gf.wHalf * 0.55, gf.wHalf * 0.55)
+	return gf.mouth + gf.n * 3.5 + gf.wAxis * lateral
 end
 
 local function gkTick()
 	if not cfg.autoGK then
-		if S.gkMove then S.gkMove = nil end
+		S.gkMove = nil
 		return
 	end
 	local root, char = myRoot()
@@ -911,60 +950,89 @@ local function gkTick()
 	if not root or not hum or hum.Health <= 0 or not isGoalkeeper()
 		or char:GetAttribute("Ragdolled") or char:GetAttribute("Stunned") then
 		S.gkMove = nil
+		GK.info = "portero no disponible"
 		return
 	end
-	local bp = Renderer.GetPosition()
-	local g = ownGoal()
-	if not bp or not g then S.gkMove = nil return end
-	local gf = goalFrame(g, bp)
+
+	-- El jugador siempre tiene prioridad: leer el input original, no interceptarlo.
+	local manualMove = readPlayerMoveVector()
+	if not manualMove or manualMove.Magnitude > 0.08 then
+		S.gkMove = nil
+		GK.info = manualMove and "control manual" or "controles no disponibles"
+		return
+	end
+
+	local goal = ownGoal()
+	if not goal then
+		S.gkMove = nil
+		GK.info = "portería no detectada"
+		return
+	end
+	local okBall, bp = pcall(Renderer.GetPosition)
+	if not okBall or typeof(bp) ~= "Vector3" then bp = nil end
+	local gf = goalFrame(goal, bp or root.Position)
+	local home = gkHomePoint(gf, bp)
+
+	-- Si la referencia de la pelota se pierde, volver a la línea en vez de congelar la IA.
+	if not bp then
+		if cfg.gkHold then
+			local off = Vector3.new(home.X - root.Position.X, 0, home.Z - root.Position.Z)
+			setGKDirection(off, false)
+		else
+			S.gkMove = nil
+		end
+		GK.info = "recuperando posición"
+		return
+	end
+
 	local distGoal = (bp - gf.mouth).Magnitude
-	local owned = Renderer.GetOwnedUserId() == LP.UserId
+	local okOwner, owner = pcall(Renderer.GetOwnedUserId)
+	local owned = okOwner and owner == LP.UserId
 	if owned and not GK.owned and distGoal < 14 then S.saves += 1 end
 	GK.owned = owned
 	if owned then S.gkMove = nil GK.info = "balón en posesión" return end
 
-	local look = flat(workspace.CurrentCamera.CFrame.LookVector) or Vector3.new(0, 0, -1)
-	local right = look:Cross(Vector3.yAxis)
-	if right.Magnitude > 1e-3 then right = right.Unit end
-
+	local okState, st = pcall(Renderer.GetMovementState)
+	if not okState or type(st) ~= "table" then st = nil end
 	local approaching = false
-	local st = Renderer.GetMovementState()
-	if type(st) == "table" and typeof(st.Velocity) == "Vector3" then
-		local v = Vector3.new(st.Velocity.X, 0, st.Velocity.Z)
-		local to = flat(gf.mouth - bp)
-		if to and v.Magnitude > 3 then approaching = v.Unit:Dot(to) > 0.6 end
+	if st and typeof(st.Velocity) == "Vector3" then
+		local velocity = Vector3.new(st.Velocity.X, 0, st.Velocity.Z)
+		local toGoal = flat(gf.mouth - bp)
+		if toGoal and velocity.Magnitude > 3 then
+			approaching = velocity.Unit:Dot(toGoal) > 0.2
+		end
 	end
 
 	local hit, tHit, lateral
-	if distGoal < cfg.gkRange and (approaching or distGoal < 18) then
-		hit, tHit, lateral = predictIntercept(gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
+	if st and distGoal < cfg.gkRange and (approaching or distGoal < 24) then
+		local okBoundary, boundary = pcall(ChargePathPreview.GetChargeBoundaryWorld, LP)
+		if okBoundary then hit, tHit, lateral = predictIntercept(gf, boundary, st) end
 	end
 
 	if hit then
 		local off = Vector3.new(hit.X - root.Position.X, 0, hit.Z - root.Position.Z)
 		local dist = off.Magnitude
-		if dist <= cfg.gkDive and tHit <= 0.45 + cfg.gkLead and tHit > 0.02
-			and os.clock() - GK.lastDive > 0.55 and (math.abs(lateral) > 1.6 or hit.Y - gf.bottom > 2.2) then
-			GK.lastDive = os.clock()
-			gkDive(off:Dot(right))
-		end
-		if dist > 0.7 then S.gkMove = off.Unit else S.gkMove = nil end
+		local shouldDive = dist <= cfg.gkDive and tHit <= 0.45 + cfg.gkLead and tHit > 0.02
+			and os.clock() - GK.lastDive > 0.55
+			and (math.abs(lateral) > 1.6 or hit.Y - gf.bottom > 2.2)
+		if shouldDive then GK.lastDive = os.clock() end
+		setGKDirection(off, shouldDive)
 		if dist <= 3 and tHit <= 0.3 and os.clock() > GK.snapUntil then
 			root.CFrame = CFrame.new(Vector3.new(hit.X, root.Position.Y, hit.Z)) * root.CFrame.Rotation
 			GK.snapUntil = os.clock() + 0.18
 			S.gkSnap = true
 			refreshGuard()
-			task.delay(0.35, function() if alive() then S.gkSnap = false refreshGuard() end end)
+			task.delay(0.35, function() if alive() and cfg.autoGK then S.gkSnap = false refreshGuard() end end)
 		end
 		GK.info = string.format("tiro en %.2fs a %.1f studs", tHit, dist)
 		return
 	end
 
-	S.gkMove = nil
-	if cfg.gkHold and distGoal > 22 then
-		local hold = gf.mouth + gf.n * 3.5
-		local off = Vector3.new(hold.X - root.Position.X, 0, hold.Z - root.Position.Z)
-		if off.Magnitude > 3 then S.gkMove = off.Unit end
+	if cfg.gkHold then
+		local off = Vector3.new(home.X - root.Position.X, 0, home.Z - root.Position.Z)
+		setGKDirection(off, false)
+	else
+		S.gkMove = nil
 	end
 	GK.info = string.format("balón a %.0f studs", distGoal)
 end
@@ -1229,7 +1297,15 @@ liveLabel(cvs, function() return "Tiros con asistencia: " .. S.aimed end)
 
 local gkTab = win:Tab({ name = "Portero", icon = "lucide:shield" })
 local gks = gkTab:Section({ name = "Auto portero", side = "left" })
-toggle(gks, "Auto portero (detener tiros)", "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
+toggle(gks, "Auto portero (detener tiros)", "autoGK", function()
+	if not cfg.autoGK then
+		S.gkMove = nil
+		S.gkSnap = false
+		GK.snapUntil = 0
+		GK.owned = false
+		refreshGuard()
+	end
+end)
 gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
@@ -1272,6 +1348,7 @@ cfs:Button({ name = "Descargar script", Callback = function() S.Unload() end })
 function S.Unload()
 	if G.EzeIS == S then G.EzeIS = nil end
 	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
+	GK.snapUntil = 0
 	alToggle(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
 	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
