@@ -627,7 +627,8 @@ for _, name in ipairs({ "Start", "Update", "LockAim", "Release", "Send" }) do
 		return function(cmd, ...)
 			if alive() then
 				local shot = isShotCommand(cmd)
-				local flick = type(cmd) == "table" and cmd.Kind == Cmds.Kinds.RainbowFlick
+				local flickKind = Cmds.Kinds and Cmds.Kinds.RainbowFlick
+				local flick = type(cmd) == "table" and flickKind ~= nil and cmd.Kind == flickKind
 				-- RainbowFlick puede no estar clasificado como Kick/Tackle.
 				-- Detectarlo por separado evita que isShotCommand bloquee la asistencia.
 				if shot or flick then
@@ -804,11 +805,16 @@ flickStep = function()
 	if type(st) ~= "table" or st.Mode ~= "Airborne" then return end
 	local bw = ChargePathPreview.GetChargeBoundaryWorld(LP)
 	local now = workspace:GetServerTimeNow()
-	local s, target, tContact = st, nil, nil
+	local target, tContact = nil, nil
+	-- Cada consulta parte del mismo estado actual; GetStateAtTime recibe
+	-- un timestamp absoluto y no debe encadenarse desde el estado anterior.
 	for i = 1, 45 do
-		s = Physics.GetStateAtTime(s, now + i * 0.04, bw)
-		if not s then break end
-		if s.Velocity.Y < 0 and s.Position.Y <= root.Position.Y + 1.5 then target, tContact = s.Position, i * 0.04 break end
+		local okState, predicted = pcall(Physics.GetStateAtTime, st, now + i * 0.04, bw)
+		if not okState or type(predicted) ~= "table" or not predicted.Position or not predicted.Velocity then break end
+		if predicted.Velocity.Y < 0 and predicted.Position.Y <= root.Position.Y + 1.5 then
+			target, tContact = predicted.Position, i * 0.04
+			break
+		end
 	end
 	if not target then return end
 	local d = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
