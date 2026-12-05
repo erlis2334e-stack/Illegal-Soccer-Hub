@@ -983,7 +983,7 @@ local function inspectDiveRuntime()
 	emit("fin de inspección; no se pulsó ningún botón")
 end
 
-local function gkDive(target, gf)
+local function gkDive(target, gf, ballLateral)
 	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
 	-- Prioriza el desplazamiento lateral hacia el punto de intercepción.
 	-- Nunca añade impulso hacia dentro del arco: la componente de profundidad
@@ -991,7 +991,10 @@ local function gkDive(target, gf)
 	local root = myRoot()
 	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
 	if off and off.Magnitude > 0.05 and gf and gf.wAxis and gf.n then
-		local side = off:Dot(gf.wAxis)
+		-- La dirección lateral de la estirada sale del impacto respecto al centro del arco,
+		-- no de la posición del portero. Así un tiro central no provoca una estirada al costado
+		-- solo porque el portero esté desplazado de su posición ideal.
+		local side = tonumber(ballLateral) or 0
 		local depth = math.max(0, off:Dot(gf.n))
 		local outward = math.min(depth, math.max(math.abs(side) * 0.25, 0.20))
 		local diveDir = gf.wAxis * side + gf.n * outward
@@ -1181,7 +1184,7 @@ local function gkTick()
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
 				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
 				and now - GK.lastDive > 0.55 then
-				if gkDive(hitTarget, gf) then
+				if gkDive(hitTarget, gf, lateral) then
 					GK.info = string.format("¡estirada automática! %.2fs", tHit)
 				else
 					GK.info = "tiro peligroso · " .. tostring(GK.info)
