@@ -1097,12 +1097,10 @@ local function gkTick()
 		return
 	end
 
-	if manualNow() then
-		S.gkMove = nil
-		GK.info = "control manual"
-		gkGuard(false)
-		return
-	end
+	-- El movimiento manual no debe cancelar la lectura del tiro ni la estirada.
+	-- Solo desactiva el desplazamiento automático mientras el usuario mueve el joystick.
+	local manual = manualNow()
+	if manual then S.gkMove = nil end
 
 	local now = os.clock()
 	local diving = now < GK.diveUntil
@@ -1135,7 +1133,13 @@ local function gkTick()
 		if diving then
 			S.gkMove = nil
 		else
-			local dist = gkSetMove(root, hitTarget, 0.45)
+			local dist
+			if manual then
+				dist = (root.Position - hitTarget).Magnitude
+				S.gkMove = nil
+			else
+				dist = gkSetMove(root, hitTarget, 0.45)
+			end
 			local needDist = math.abs(lateral or 0)
 			local high = (hit.Y - gf.bottom) > 2.1
 			local needsDive = needDist > 1.25 or (high and needDist > 0.55)
@@ -1156,7 +1160,7 @@ local function gkTick()
 		return
 	end
 
-	if diving then
+	if diving or manual then
 		S.gkMove = nil
 	else
 		gkSetMove(root, cover, 0.45)
