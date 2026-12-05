@@ -626,21 +626,28 @@ for _, name in ipairs({ "Start", "Update", "LockAim", "Release", "Send" }) do
 		return function(cmd, ...)
 			if alive() then
 				local shot = isShotCommand(cmd)
-				if shot then
+				local flick = type(cmd) == "table" and cmd.Kind == Cmds.Kinds.RainbowFlick
+				-- RainbowFlick puede no estar clasificado como Kick/Tackle.
+				-- Detectarlo por separado evita que isShotCommand bloquee la asistencia.
+				if shot or flick then
 					if name == "Start" then
-						S.charging = true
-						if cfg.aimbot then setAimbotBind(true) end
-						if cfg.curve and cfg.curveMode == "Random" then S.curveSign = math.random(0, 1) == 1 and 1 or -1 end
-						if type(cmd) == "table" and cmd.Kind == Cmds.Kinds.RainbowFlick then
+						if shot then
+							S.charging = true
+							if cfg.aimbot then setAimbotBind(true) end
+							if cfg.curve and cfg.curveMode == "Random" then S.curveSign = math.random(0, 1) == 1 and 1 or -1 end
+						end
+						if flick then
 							S.flickUntil, S.flickSnapped = os.clock() + 2.2, false
 							if cfg.flickAssist then setFlickBind(true) end
 							logLine("flick detectado")
 						end
 					elseif name == "Release" then
-						S.charging = false
-						setAimbotBind(false)
+						if shot then
+							S.charging = false
+							setAimbotBind(false)
+						end
 					end
-					pcall(rewrite, cmd, name)
+					if shot then pcall(rewrite, cmd, name) end
 				end
 			end
 			return orig(cmd, ...)
