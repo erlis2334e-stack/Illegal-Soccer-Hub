@@ -57,7 +57,7 @@ local DEFAULTS = {
 	reach = false, reachDist = 4.5,
 	tackleAssist = false, tackleRange = 20,
 	flickAssist = false, flickReach = 10,
-	autoGK = false, gkDive = 12, gkLead = 0.12, gkRange = 70, gkHold = true,
+	autoGK = false, gkDive = 9, gkLead = 0.12, gkRange = 70, gkHold = true,
 	antiLag = false, alEffects = true, alLight = true, alCrowd = false,
 	adapt = true, debug = false,
 }
@@ -65,7 +65,7 @@ local cfg = table.clone(DEFAULTS)
 pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG_FILE))) do if cfg[k] ~= nil then cfg[k] = v end end end)
 cfg.speed, cfg.gkSpeed = math.clamp(cfg.speed, 1, 3), math.clamp(cfg.gkSpeed, 1, 3)
 cfg.reachDist = math.clamp(cfg.reachDist, 3, 5)
-cfg.gkDive = math.clamp(cfg.gkDive, 3, 24)
+cfg.gkDive = math.clamp(cfg.gkDive, 3, 16)
 cfg.gkLead = math.clamp(cfg.gkLead, 0, 0.4)
 cfg.gkRange = math.clamp(cfg.gkRange, 30, 120)
 local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
@@ -1464,7 +1464,7 @@ liveLabel(cvs, function() return "Tiros con asistencia: " .. S.aimed end)
 local gkTab = win:Tab({ name = "Portero", icon = "lucide:shield" })
 local gks = gkTab:Section({ name = "Auto portero", side = "left" })
 toggle(gks, "Auto portero (detener tiros)", "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
-gks:Slider({ name = "Distancia de estirada", min = 3, max = 24, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
+gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gkDive, decimals = 1, Callback = setCfg("gkDive") })
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
 toggle(gks, "Mantener posición en la línea", "gkHold")
