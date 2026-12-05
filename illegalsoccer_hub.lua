@@ -991,14 +991,13 @@ local function gkDive(target, gf, ballLateral)
 	local root = myRoot()
 	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
 	if off and off.Magnitude > 0.05 and gf and gf.wAxis and gf.n then
-		-- La dirección lateral de la estirada sale del impacto respecto al centro del arco,
-		-- no de la posición del portero. Así un tiro central no provoca una estirada al costado
-		-- solo porque el portero esté desplazado de su posición ideal.
+		-- La estirada se impulsa principalmente hacia delante, hacia el campo y el balón.
+		-- Solo añade corrección lateral cuando el punto de impacto está realmente descentrado.
 		local side = tonumber(ballLateral) or 0
-		local depth = math.max(0, off:Dot(gf.n))
-		local outward = math.min(depth, math.max(math.abs(side) * 0.25, 0.20))
-		local diveDir = gf.wAxis * side + gf.n * outward
-		S.gkDiveMove = diveDir.Magnitude > 0.05 and diveDir.Unit or nil
+		local lateralDir = math.abs(side) > 2.5 and gf.wAxis * side or Vector3.zero
+		local forwardDir = gf.n * math.max(off:Dot(gf.n), 1)
+		local diveDir = forwardDir + lateralDir
+		S.gkDiveMove = diveDir.Magnitude > 0.05 and diveDir.Unit or gf.n
 		S.gkDiveMoveUntil = os.clock() + 0.38
 	else
 		S.gkDiveMove = nil
