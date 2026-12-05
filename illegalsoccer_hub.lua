@@ -841,16 +841,14 @@ local function reachTick()
 end
 
 -- ==========================================================
--- ==========================================================
 -- AUTO PORTERO · CEREBRO PREDICTIVO
 -- ==========================================================
 local UIS = game:GetService("UserInputService")
-local GuiService = game:GetService("GuiService")
-local VIM = game:GetService("VirtualInputManager")
 
 local GK = {
-	lastDive = 0, lastTry = 0, owned = false, info = "-", diveUntil = 0,
+	lastDive = 0, owned = false, info = "-", diveUntil = 0,
 	lastTarget = nil, confidence = 0, guardOn = false,
+	manualTouches = {}, manualKeys = {},
 }
 S.gk = GK
 
@@ -869,160 +867,101 @@ local function goalFrame(g, fromPos)
 	}
 end
 
--- ---------- disparador de estirada (móvil + PC) ----------
-local Dive = {
-	ready = false, left = nil, right = nil, mode = "sin resolver",
-	nextScan = 0, fires = 0,
-}
-
-local function buttonScore(b, side)
-	local n = string.lower(b.Name)
-	local score = 0
-	if string.find(n, "dive", 1, true) then score += 5 end
-	if string.find(n, "goal", 1, true) or string.find(n, "gk", 1, true) then score += 3 end
-	if side == "left" and (string.find(n, "left", 1, true) or n == "l") then score += 6 end
-	if side == "right" and (string.find(n, "right", 1, true) or n == "r") then score += 6 end
-	return score
-end
-
-local function scanDiveButtons()
-	if type(getconnections) ~= "function" then return false end
-	local pg = LP:FindFirstChildOfClass("PlayerGui")
+-- ---------- detección conservadora de entrada manual ----------
+-- No consume entradas ni simula pulsaciones. Solo detecta el joystick táctil
+-- habitual de la zona inferior izquierda y las teclas de movimiento.
+local function touchInMoveZone(input)
 	local cam = workspace.CurrentCamera
-	if not pg or not cam then return false end
-	local vp = cam.ViewportSize
-	local cx = vp.X / 2
-	local bestL, bestLS, bestR, bestRS
-	for _, d in ipairs(pg:GetDescendants()) do
-		if d:IsA("GuiButton") and d.Visible
-			and d.AbsoluteSize.X >= 34 and d.AbsoluteSize.Y >= 34
-			and d.AbsolutePosition.Y > vp.Y * 0.42 then
-			local ok, conns = pcall(getconnections, d.Activated)
-			if ok and type(conns) == "table" and #conns > 0 then
-				local left = (d.AbsolutePosition.X + d.AbsoluteSize.X / 2) < cx
-				local score = 10 + buttonScore(d, left and "left" or "right")
-				if left then
-					if not bestLS or score > bestLS then bestL, bestLS = d, score end
-				elseif not bestRS or score > bestRS then
-					bestR, bestRS = d, score
-				end
-			end
+	if not cam then return false end
+	local vp, p = cam.ViewportSize, input.Position
+	return p.X <= vp.X * 0.46 and p.Y >= vp.Y * 0.38
+end
+
+conn(UIS.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		if touchInMoveZone(input) then GK.manualTouches[input] = true end
+	elseif input.UserInputType == Enum.UserInputType.Keyboard then
+		local k = input.KeyCode
+		if k == Enum.KeyCode.W or k == Enum.KeyCode.A or k == Enum.KeyCode.S or k == Enum.KeyCode.D
+			or k == Enum.KeyCode.Up or k == Enum.KeyCode.Down
+			or k == Enum.KeyCode.Left or k == Enum.KeyCode.Right then
+			GK.manualKeys[k] = true
 		end
 	end
-	if bestL and bestR then
-		Dive.left, Dive.right = bestL, bestR
-		Dive.ready, Dive.mode = true, "botones"
-		return true
+end))
+conn(UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		GK.manualTouches[input] = nil
+	elseif input.UserInputType == Enum.UserInputType.Keyboard then
+		GK.manualKeys[input.KeyCode] = nil
 	end
-	return false
+end))
+
+local function manualNow()
+	return next(GK.manualTouches) ~= nil or next(GK.manualKeys) ~= nil
 end
 
-local function fireButton(b)
-	if not b or not b.Parent then return false end
-	local ok, conns = pcall(getconnections, b.Activated)
-	if ok and type(conns) == "table" then
-		local fired = false
-		for _, c in ipairs(conns) do
-			if pcall(function() c:Fire() end) then fired = true end
-		end
-		if fired then return true end
-	end
-	if VIM then
-		local p = b.AbsolutePosition + b.AbsoluteSize / 2
-		local inset = 0
-		pcall(function() inset = GuiService:GetGuiInset().Y end)
-		local okInput = pcall(function()
-			VIM:SendMouseButtonEvent(p.X, p.Y + inset, 0, true, game, 1)
-			task.delay(0.06, function()
-				pcall(function() VIM:SendMouseButtonEvent(p.X, p.Y + inset, 0, false, game, 1) end)
-			end)
-		end)
-		if okInput then return true end
-	end
-	return false
-end
+-- ---------- activación de estirada ----------
+-- Intencionadamente desactivada: el archivo del hub no contiene la firma
+-- verificada del handler de GKRole ni el mapeo real del botón móvil.
+-- No se escanean botones, no se disparan conexiones, no se envían teclas
+-- y no se simulan toques. Así se evita activar Patear/Pase/Globo/Saltar.
+local Dive = { ready = false, mode = "estirada no verificada", fires = 0 }
 
-local function fireKey(right)
-	if type(keypress) ~= "function" then return false end
-	local key = right and Enum.KeyCode.E or Enum.KeyCode.Q
-	if not pcall(keypress, key) then return false end
-	task.delay(0.14, function()
-		if type(keyrelease) == "function" then pcall(keyrelease, key) end
-	end)
-	return true
-end
-
-local function gkDive(right)
-	local now = os.clock()
-	if now - GK.lastTry < 0.12 then return false end
-	GK.lastTry = now
-	if Dive.ready and fireButton(right and Dive.right or Dive.left) then
-		Dive.fires += 1
-		return true
-	end
-	if Dive.ready then
-		Dive.ready, Dive.mode = false, "botones perdidos"
-	end
-	if fireKey(right) then
-		Dive.mode = "teclas"
-		return true
-	end
-	Dive.mode = "sin disparador"
+local function gkDive()
 	return false
 end
 
 -- ---------- predicción ----------
-local function predictIntercept(gf, bw)
+-- GetStateAtTime recibe tiempo absoluto para estados de Renderer.
+-- Si la consulta física falla, se conserva la solución balística analítica.
+local function predictIntercept(gf)
+	if Renderer.IsHidden() then return nil, nil, nil, "balón oculto" end
 	local p0 = Renderer.GetPosition()
 	local st = Renderer.GetMovementState()
-	if not p0 or type(st) ~= "table" then return nil end
-
-	local depth0 = (p0 - gf.mouth):Dot(gf.n)
+	if typeof(p0) ~= "Vector3" or type(st) ~= "table" then
+		return nil, nil, nil, "sin estado del balón"
+	end
 	local vel = st.Velocity
-	if typeof(vel) == "Vector3" and depth0 > 2 and vel:Dot(gf.n) > -0.75 then
-		return nil, nil, nil, "alejándose"
-	end
-	if math.abs((p0 - gf.mouth):Dot(gf.wAxis)) > gf.wHalf + 14 and depth0 > 8 then
-		return nil, nil, nil, "fuera de ángulo"
-	end
+	if typeof(vel) ~= "Vector3" then return nil, nil, nil, "sin velocidad" end
 
-	local now = workspace:GetServerTimeNow()
-	local horizon = math.clamp(1.15 + cfg.gkLead, 0.55, 1.7)
-	local step = 0.06
-	local prev, prevD = p0, depth0
-	local a, b, tA, tB
-	local i = 0
-	while i * step < horizon do
-		i += 1
-		local ok, state = pcall(Physics.GetStateAtTime, st, now + i * step, bw)
-		local p = ok and state and state.Position
-		if typeof(p) ~= "Vector3" then break end
-		local d = (p - gf.mouth):Dot(gf.n)
-		if prevD > 0 and d <= 0 then
-			a, b, tA, tB = prev, p, (i - 1) * step, i * step
-			break
+	local depth = (p0 - gf.mouth):Dot(gf.n)
+	if depth <= 0.35 then return nil, nil, nil, "balón detrás del plano" end
+	local vn = vel:Dot(gf.n)
+	if vn >= -0.05 then return nil, nil, nil, "sin trayectoria hacia la portería" end
+
+	local horizon = math.clamp(1.15 + cfg.gkLead, 0.55, 1.8)
+	local tHit = depth / -vn
+	if tHit <= 0 or tHit > horizon then return nil, nil, nil, "fuera del horizonte" end
+
+	local gravity = Vector3.new(0, -workspace.Gravity, 0)
+	local hit = p0 + vel * tHit + gravity * (0.5 * tHit * tHit)
+
+	local okBoundary, bw = pcall(ChargePathPreview.GetChargeBoundaryWorld, LP)
+	if okBoundary and bw then
+		local okState, state = pcall(
+			Physics.GetStateAtTime,
+			st,
+			workspace:GetServerTimeNow() + tHit,
+			bw
+		)
+		if okState and type(state) == "table" and typeof(state.Position) == "Vector3" then
+			hit = state.Position
 		end
-		prev, prevD = p, d
-	end
-	if not a then return nil end
-
-	for _ = 1, 5 do
-		local m = (tA + tB) / 2
-		local ok, state = pcall(Physics.GetStateAtTime, st, now + m, bw)
-		local p = ok and state and state.Position
-		if typeof(p) ~= "Vector3" then break end
-		if (p - gf.mouth):Dot(gf.n) > 0 then a, tA = p, m else b, tB = p, m end
 	end
 
-	local hit = a:Lerp(b, 0.5)
 	local lateral = (hit - gf.mouth):Dot(gf.wAxis)
 	local outside = math.abs(lateral) > gf.wHalf + 1.4
 		or hit.Y < gf.bottom - 1.2 or hit.Y > gf.top + 1.6
-	return hit, tB, lateral, outside and "fuera" or nil
+	return hit, tHit, lateral, outside and "fuera del arco" or nil
 end
 
--- ---------- control ----------
+-- ---------- movimiento y protección ----------
 local function gkSetMove(root, target, deadzone)
+	if manualNow() then
+		S.gkMove = nil
+		return 0
+	end
 	local off = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
 	local dist = off.Magnitude
 	if dist > (deadzone or 0.45) then
@@ -1040,43 +979,53 @@ local function gkGuard(on)
 	refreshGuard()
 end
 
+local function gkStop()
+	S.gkMove = nil
+	GK.diveUntil = 0
+	gkGuard(false)
+end
+
 local function gkTick()
 	if not cfg.autoGK then
-		S.gkMove = nil
 		GK.info = "desactivado"
-		gkGuard(false)
+		gkStop()
 		return
 	end
+
 	local root, char = myRoot()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not root or not hum or hum.Health <= 0 or not isGoalkeeper()
 		or char:GetAttribute("Ragdolled") or char:GetAttribute("Stunned") then
-		S.gkMove = nil
 		GK.info = "esperando portero activo"
-		gkGuard(false)
-		return
-	end
-	local ball = Renderer.GetPosition()
-	local goal = ownGoal()
-	if not ball or not goal then
-		S.gkMove = nil
-		GK.info = "esperando balón/portería"
-		gkGuard(false)
+		gkStop()
 		return
 	end
 
-	if not Dive.ready and os.clock() >= Dive.nextScan then
-		Dive.nextScan = os.clock() + 2
-		pcall(scanDiveButtons)
+	local ball = Renderer.GetPosition()
+	local goal = ownGoal()
+	if not ball or not goal then
+		GK.info = "esperando balón/portería"
+		S.gkMove = nil
+		gkGuard(false)
+		return
 	end
 
 	local gf = goalFrame(goal, ball)
 	local owned = Renderer.GetOwnedUserId() == LP.UserId
-	if owned and not GK.owned and (ball - gf.mouth).Magnitude < 14 then S.saves += 1 end
+	if owned and not GK.owned and (ball - gf.mouth).Magnitude < 14 then
+		S.saves += 1
+	end
 	GK.owned = owned
 	if owned then
 		S.gkMove = nil
 		GK.info = "balón en posesión"
+		gkGuard(false)
+		return
+	end
+
+	if manualNow() then
+		S.gkMove = nil
+		GK.info = "control manual"
 		gkGuard(false)
 		return
 	end
@@ -1095,46 +1044,38 @@ local function gkTick()
 
 	local hit, tHit, lateral, note
 	if (ball - gf.mouth).Magnitude <= cfg.gkRange then
-		local ok, h, t, l, nt = pcall(function()
-			return predictIntercept(gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
-		end)
-		if ok then hit, tHit, lateral, note = h, t, l, nt end
+		local ok, h, t, l, nt = pcall(predictIntercept, gf)
+		if ok then
+			hit, tHit, lateral, note = h, t, l, nt
+		else
+			GK.info = "error de predicción: " .. tostring(h)
+		end
 	end
 
-	gkGuard(hit ~= nil and note == nil)
-
+	gkGuard(not diving)
 	if hit and tHit and not note then
-		local halfHit = gf.wHalf + 0.8
-		local hitLateral = math.clamp(lateral or 0, -halfHit, halfHit)
+		local hitLateral = math.clamp(lateral or 0, -gf.wHalf - 0.8, gf.wHalf + 0.8)
 		local hitTarget = gf.mouth + gf.n * 1.9 + gf.wAxis * hitLateral
 		hitTarget = Vector3.new(hitTarget.X, root.Position.Y, hitTarget.Z)
-
-		local camRight = workspace.CurrentCamera and flat(workspace.CurrentCamera.CFrame.RightVector)
-		local rel = hit - root.Position
-		local camLat = camRight and rel:Dot(camRight) or 0
-		local goalLat = rel:Dot(gf.wAxis)
-		local sideVec = math.abs(camLat) > 0.8 and camLat or goalLat
-		local needDist = math.abs(goalLat)
-		local travel = math.clamp(needDist / 16 + 0.10, 0.10, 0.55)
-		local high = (hit.Y - gf.bottom) > 2.1
-		local needsDive = needDist > 1.25 or (high and needDist > 0.55)
 
 		if diving then
 			S.gkMove = nil
 		else
 			local dist = gkSetMove(root, hitTarget, 0.45)
+			local needDist = math.abs(lateral or 0)
+			local high = (hit.Y - gf.bottom) > 2.1
+			local needsDive = needDist > 1.25 or (high and needDist > 0.55)
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
-				and tHit <= travel + cfg.gkLead and tHit > 0.02
+				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
 				and now - GK.lastDive > 0.45 then
-				if gkDive(sideVec >= 0) then
-					GK.lastDive = now
-					GK.diveUntil = now + 0.26
-					S.gkMove = nil
-				end
+				-- No se dispara una acción no verificada. Se informa el riesgo
+				-- y se mantiene el posicionamiento automático.
+				GK.info = string.format("tiro peligroso %.2fs · estirada no verificada", tHit)
+			else
+				GK.info = string.format("intercepción %.2fs · %.1f studs", tHit, dist)
 			end
-			GK.lastTarget = hitTarget
-			GK.info = string.format("intercepción %.2fs · %.1f studs · %s", tHit, dist, Dive.mode)
 		end
+		GK.lastTarget = hitTarget
 		GK.confidence = math.clamp(1 - tHit / 1.5, 0, 1)
 		return
 	end
@@ -1146,12 +1087,10 @@ local function gkTick()
 	end
 	GK.lastTarget = cover
 	GK.confidence = 0
-	if depth < -2 then
-		GK.info = "balón detrás del plano"
-	elseif note then
+	if note then
 		GK.info = "sin peligro · " .. note
-	else
-		GK.info = "cubriendo ángulo · " .. Dive.mode
+	elseif GK.info:sub(1, 16) ~= "error de predic" then
+		GK.info = "cubriendo ángulo · estirada no verificada"
 	end
 end
 
@@ -1419,7 +1358,7 @@ gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gk
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
 toggle(gks, "Mantener posición en la línea", "gkHold")
-gks:Label({ name = "Solo actúa si eres portero. Predice con la física del juego y se estira (Q izquierda / E derecha)." })
+gks:Label({ name = "Solo actúa si eres portero. Predice y se posiciona; la estirada automática queda desactivada hasta verificar el evento real del juego." })
 local gki = gkTab:Section({ name = "Estado", side = "right" })
 liveLabel(gki, function() return "Portero: " .. (isGoalkeeper() and "sí" or "no") end)
 liveLabel(gki, function() return "Balón: " .. GK.info end)
