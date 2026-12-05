@@ -1,10 +1,7 @@
 -- Coxter Hub - remote loader
 -- ===== CONFIGURACIÓN =====
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-1500"
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-1940"
 local MIN_SIZE = 1000
-
-if getgenv().CoxterLoader then return end
-getgenv().CoxterLoader = true
 
 local function traceError(err)
 	local message = tostring(err)
@@ -36,7 +33,5 @@ local function load()
 	end
 end
 
+-- Sin bloqueo propio: el archivo principal cierra la instancia anterior antes de cargar.
 pcall(load)
-
--- ===== CLEANUP =====
-getgenv().CoxterLoader = nil

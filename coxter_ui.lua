@@ -7,6 +7,7 @@ local SETTINGS_FILE = "coxter_ui.json"
 local DEFAULT_TOGGLE_KEY = "RightControl"
 local DISCORD_INVITE = "" -- vacío = sin ventana de invitación
 local DISCORD_INTERVAL = 900
+local OPEN_DRAG_THRESHOLD = 12 -- píxeles antes de considerar arrastre el botón CH
 -- Nombres de la versión anterior: solo se usan para cerrarla y migrar sus ajustes.
 local LEGACY = { global = "EzeUI", settings = "eze_ui.json" }
 
@@ -361,20 +362,26 @@ local function is_move(i)
 	return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
 end
 
+-- En táctil solo cuenta el dedo que inició el gesto (el del joystick no arrastra botones).
+local function same_pointer(press, input)
+	if press and press.UserInputType == Enum.UserInputType.Touch then return input == press end
+	return true
+end
+
 function library:draggify(frame, handle)
-	local dragging, start, startPos
+	local dragging, start, startPos, press
 	track((handle or frame).InputBegan:Connect(function(i)
 		if is_press(i) and not frame:GetAttribute("PositionLocked") then
-			dragging, start, startPos = true, i.Position, frame.Position
+			press, dragging, start, startPos = i, true, i.Position, frame.Position
 		end
 	end))
 	track(uis.InputChanged:Connect(function(i)
-		if dragging and is_move(i) then
+		if dragging and is_move(i) and same_pointer(press, i) then
 			local d = i.Position - start
 			frame.Position = dim2(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
 		end
 	end))
-	track(uis.InputEnded:Connect(function(i) if is_press(i) then dragging = false end end))
+	track(uis.InputEnded:Connect(function(i) if is_press(i) and same_pointer(press, i) then dragging = false end end))
 end
 
 local function corner(p, r) return new("UICorner", { Parent = p, CornerRadius = r or dim(0, 9) }) end
@@ -706,33 +713,33 @@ function library:window(props)
 	end
 
 	do
-		local dragging, start, startPos
+		local dragging, start, startPos, press
 		track(top.InputBegan:Connect(function(i)
-			if is_press(i) and not main:GetAttribute("PositionLocked") then dragging, start, startPos = true, i.Position, pos end
+			if is_press(i) and not main:GetAttribute("PositionLocked") then press, dragging, start, startPos = i, true, i.Position, pos end
 		end))
 		track(uis.InputChanged:Connect(function(i)
-			if dragging and is_move(i) then
+			if dragging and is_move(i) and same_pointer(press, i) then
 				local d = i.Position - start
 				pos = startPos + Vector2.new(d.X, d.Y)
 				clamp_pos()
 			end
 		end))
-		track(uis.InputEnded:Connect(function(i) if is_press(i) then dragging = false end end))
+		track(uis.InputEnded:Connect(function(i) if is_press(i) and same_pointer(press, i) then dragging = false end end))
 	end
 
 	local grip = new("TextButton", { Parent = main, AnchorPoint = Vector2.new(1, 1), Position = dim2(1, -4, 1, -4), Size = dim2(0, 18, 0, 18), BackgroundTransparency = 1, Text = "◢", TextSize = 11,
 		TextColor3 = Theme.Muted, TextTransparency = 0.4, FontFace = library.font, ZIndex = 6, Visible = not touch, AutoButtonColor = false })
 	do
-		local resizing, start, startSize
-		track(grip.InputBegan:Connect(function(i) if is_press(i) then resizing, start, startSize = true, i.Position, main.AbsoluteSize / scale.Scale end end))
+		local resizing, start, startSize, press
+		track(grip.InputBegan:Connect(function(i) if is_press(i) then press, resizing, start, startSize = i, true, i.Position, main.AbsoluteSize / scale.Scale end end))
 		track(uis.InputChanged:Connect(function(i)
-			if resizing and is_move(i) then
+			if resizing and is_move(i) and same_pointer(press, i) then
 				local d = (i.Position - start) / scale.Scale
 				custom_size = Vector2.new(math.max(420, startSize.X + d.X), math.max(300, startSize.Y + d.Y))
 				relayout()
 			end
 		end))
-		track(uis.InputEnded:Connect(function(i) if is_press(i) then resizing = false end end))
+		track(uis.InputEnded:Connect(function(i) if is_press(i) and same_pointer(press, i) then resizing = false end end))
 	end
 
 	local toggleKey = Enum.KeyCode[settings.key] or Enum.KeyCode.RightControl
@@ -741,26 +748,21 @@ function library:window(props)
 	end
 	update_hint()
 
-	local opening = false
+	local wanted = true -- estado pedido; no depende de que termine una animación
+	local sync_open_button
 	local function sync_blur() blur.Enabled = settings.blur and main.Visible end
 	win.toggle_menu = function(a, b)
-		local state = (type(a) == "boolean") and a or b
-		if state == nil then state = not main.Visible end
+		local state
+		if type(a) == "boolean" then state = a elseif type(b) == "boolean" then state = b else state = not wanted end
+		wanted = state
 		close_popup()
+		main.Visible = state
 		if state then
-			main.Visible = true
 			scale.Scale = (settings.scale / 100) * 0.94
 			tw(scale, { Scale = settings.scale / 100 }, 0.28, Enum.EasingStyle.Back)
-		elseif main.Visible and not opening then
-			opening = true
-			tw(scale, { Scale = (settings.scale / 100) * 0.94 }, 0.14).Completed:Connect(function()
-				opening = false
-				main.Visible = false
-				scale.Scale = settings.scale / 100
-				sync_blur()
-			end)
 		end
 		sync_blur()
+		if sync_open_button then sync_open_button() end
 	end
 	win.toggle_lock = function(state)
 		win._isLocked = (state == nil) and not win._isLocked or state
@@ -790,39 +792,49 @@ function library:window(props)
 	label(openBtn, { Size = dim2(1, 0, 1, 0), Text = "CH", FontFace = library.bold, TextSize = 14, TextColor3 = Theme.Ink, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 41 })
 	do
 		local dragging, moved, start, startPos
-		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then dragging, moved, start, startPos = true, false, i.Position, openBtn.Position end end))
+		local press
+		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then press, dragging, moved, start, startPos = i, true, false, i.Position, openBtn.Position end end))
 		track(uis.InputChanged:Connect(function(i)
-			if dragging and is_move(i) then
+			if dragging and is_move(i) and same_pointer(press, i) then
 				local d = i.Position - start
-				if d.Magnitude > 6 then moved = true end
+				if d.Magnitude > OPEN_DRAG_THRESHOLD then moved = true end
 				if moved then openBtn.Position = dim2(0, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end
 			end
 		end))
 		track(uis.InputEnded:Connect(function(i)
-			if dragging and is_press(i) then
+			if dragging and is_press(i) and same_pointer(press, i) then
 				dragging = false
 				if moved then
 					local a = openBtn.AbsolutePosition
 					openBtn.Position = dim2(0, a.X, 0, a.Y)
 					settings.openPos = { a.X, a.Y }
 					save_settings()
-				else
-					win.toggle_menu()
 				end
 			end
 		end))
+		-- El toque usa Activated, igual que el resto de botones; un arrastre no abre.
+		track(openBtn.Activated:Connect(function()
+			if moved then return end
+			win.toggle_menu()
+		end))
 	end
-	local function sync_open_button()
+	-- Una posición guardada fuera de la pantalla dejaría el botón inalcanzable.
+	local function clamp_open_button()
+		local vp = screen.AbsoluteSize
+		if not settings.openPos or vp.X < 60 or vp.Y < 60 then return end
+		openBtn.Position = dim2(0, math.clamp(settings.openPos[1], 4, vp.X - 54), 0, math.clamp(settings.openPos[2], 4, vp.Y - 54))
+	end
+	sync_open_button = function()
 		local show = settings.openButton
 		if show == nil then show = uis.TouchEnabled end
-		openBtn.Visible = show
+		-- Con la ventana oculta el botón CH siempre está disponible para recuperarla.
+		openBtn.Visible = show or not main.Visible
+		if openBtn.Visible then clamp_open_button() end
 	end
+	track(screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(clamp_open_button))
 	sync_open_button()
-	minBtn.Activated:Connect(function()
-		openBtn.Visible = true
-		win.toggle_menu(false)
-	end)
-	track(main:GetPropertyChangedSignal("Visible"):Connect(function() if main.Visible then sync_open_button() end end))
+	minBtn.Activated:Connect(function() win.toggle_menu(false) end)
+	track(main:GetPropertyChangedSignal("Visible"):Connect(sync_open_button))
 
 	track(run_service.RenderStepped:Connect(function(dt)
 		if main.Visible then rimGrad.Rotation = (rimGrad.Rotation + dt * 45) % 360 end
@@ -1789,17 +1801,17 @@ function library:window(props)
 			end
 			api._float = sync
 			sync()
-			local dragging, moved, start, startPos
-			track(fb.InputBegan:Connect(function(i) if is_press(i) then dragging, moved, start, startPos = true, false, i.Position, fb.AbsolutePosition end end))
+			local dragging, moved, start, startPos, press
+			track(fb.InputBegan:Connect(function(i) if is_press(i) then press, dragging, moved, start, startPos = i, true, false, i.Position, fb.AbsolutePosition end end))
 			track(uis.InputChanged:Connect(function(i)
-				if dragging and is_move(i) then
+				if dragging and is_move(i) and same_pointer(press, i) then
 					local d = i.Position - start
-					if d.Magnitude > 6 then moved = true end
+					if d.Magnitude > OPEN_DRAG_THRESHOLD then moved = true end
 					if moved then fb.Position = dim2(0, startPos.X + d.X, 0, startPos.Y + d.Y) end
 				end
 			end))
 			track(uis.InputEnded:Connect(function(i)
-				if dragging and is_press(i) then
+				if dragging and is_press(i) and same_pointer(press, i) then
 					dragging = false
 					if not moved then api:set(not api.enabled) end
 				end

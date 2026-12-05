@@ -1,14 +1,14 @@
--- Coxter Hub · Illegal Soccer · v1.3.0
+-- Coxter Hub · Illegal Soccer · v1.3.1
 -- Archivo principal de Coxter Hub. El loader apunta a esta versión.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
 
 -- ==========================================================
 -- CONFIGURACIÓN DEL SCRIPT
 -- ==========================================================
-local VERSION = "1.3.0"
+local VERSION = "1.3.1"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
-local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1500"
+local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1940"
 local DEFAULT_LANGUAGE = "es"
 local AIMBOT_BIND = "CoxterHubAimbot"
 local FLICK_BIND = "CoxterHubFlickAssist"
@@ -17,18 +17,22 @@ local LABEL_INTERVAL = 0.4
 -- Nombre de estado de la versión anterior: solo se usa para cerrarla antes de cargar.
 local LEGACY_STATE = "EzeIS"
 
-if getgenv().CoxterHub then return end
-getgenv().CoxterHub = true
+-- Volver a ejecutar recarga el hub: primero se cierra la instancia anterior.
+local TOKEN = {}
 
 local S -- estado de esta ejecución; lo usa el cleanup
 
 local function __CoxterBoot()
 local G = getgenv()
+G.CoxterHubToken = TOKEN
 for _, key in ipairs({ "CoxterHubState", LEGACY_STATE }) do
 	local previous = G[key]
 	if type(previous) == "table" and type(previous.Unload) == "function" then pcall(previous.Unload) end
+	G[key] = nil
 end
+G.CoxterHub = true
 if not game:IsLoaded() then game.Loaded:Wait() end
+if G.CoxterHubToken ~= TOKEN then return end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -60,6 +64,7 @@ local SlideInput = require(Cli.Gameplay.Actions.SlideTackleInput)
 local CharCtl = require(Mods.Characters.CharacterControllers)
 local Actors = require(Mods.Characters.Actors)
 local MovementC = require(Cli.Gameplay.Player.Movement)
+if G.CoxterHubToken ~= TOKEN then return end -- otra ejecución tomó el relevo
 if setthreadidentity then pcall(setthreadidentity, 8) end
 
 -- ==========================================================
@@ -1137,7 +1142,7 @@ conn(RunService.Heartbeat:Connect(heartbeat))
 
 local gkTask
 gkTask = every(0.05, function()
-	if not cfg.autoGK then return end
+	if not cfg.autoGK then S.gkMove = nil return end
 	gkTick()
 	if cfg.adapt then
 		local bp = Renderer.GetPosition()
@@ -1338,6 +1343,6 @@ local booted, bootError = xpcall(__CoxterBoot, function(err)
 end)
 if not booted then
 	if S and S.Unload then pcall(S.Unload) end
-	getgenv().CoxterHub = nil
+	if getgenv().CoxterHubToken == TOKEN then getgenv().CoxterHub = nil end
 	warn("[Coxter Hub] " .. tostring(bootError))
 end
