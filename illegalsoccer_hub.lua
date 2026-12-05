@@ -979,17 +979,13 @@ end
 
 local function gkDive(target, gf)
 	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
-	-- La estirada debe cubrir el lateral sin empujar al portero hacia dentro
-	-- de la portería. Se conserva una pequeña componente hacia fuera de la línea.
+	-- Apunta directamente al punto de intercepción para no perder cobertura
+	-- frontal; limita la ventana para evitar que el impulso lo arrastre dentro del arco.
 	local root = myRoot()
 	local off = root and target and Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
-	if off and off.Magnitude > 0.05 and gf and gf.wAxis and gf.n then
-		local side = off:Dot(gf.wAxis)
-		local lateral = gf.wAxis * (side >= 0 and 1 or -1)
-		local outward = gf.n * 0.16
-		local diveDir = lateral + outward
-		S.gkDiveMove = diveDir.Unit
-		S.gkDiveMoveUntil = os.clock() + 0.34
+	if off and off.Magnitude > 0.05 then
+		S.gkDiveMove = off.Unit
+		S.gkDiveMoveUntil = os.clock() + 0.30
 	else
 		S.gkDiveMove = nil
 		S.gkDiveMoveUntil = 0
