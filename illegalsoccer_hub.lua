@@ -751,12 +751,13 @@ end)
 -- El vector nativo conserva prioridad; la IA solo actúa cuando el jugador está quieto.
 patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
-		local nativeMove = orig(char, ...)
+		local nativeResult = table.pack(orig(char, ...))
+		local nativeMove = nativeResult[1]
 		if S.gkMove and not S.forceMove and cfg.autoGK and char == LP.Character
 			and typeof(nativeMove) == "Vector3" and nativeMove.Magnitude <= 0.08 then
 			return S.gkMove
 		end
-		return nativeMove
+		return table.unpack(nativeResult, 1, nativeResult.n)
 	end
 end)
 patch(SlideInput, "HandleInputBegan", function(orig)
