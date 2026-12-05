@@ -841,9 +841,12 @@ local function reachTick()
 end
 
 -- ==========================================================
--- AUTO PORTERO
+-- AUTO PORTERO · CEREBRO PREDICTIVO
 -- ==========================================================
-local GK = { lastDive = 0, owned = false, info = "-", snapUntil = 0 }
+local GK = {
+	lastDive = 0, owned = false, info = "-", snapUntil = 0,
+	lastTarget = nil, confidence = 0,
+}
 S.gk = GK
 
 local function goalFrame(g, fromPos)
@@ -861,24 +864,29 @@ local function goalFrame(g, fromPos)
 	}
 end
 
+-- Busca el primer cruce real del plano de gol usando el simulador del juego.
 local function predictIntercept(gf, bw)
 	local p0 = Renderer.GetPosition()
 	local st = Renderer.GetMovementState()
 	if not p0 or type(st) ~= "table" then return nil end
 	local now = workspace:GetServerTimeNow()
 	local prev = p0
-	local horizon = math.clamp(1.1 + cfg.gkLead, 0.5, 1.6)
-	local steps = math.ceil(horizon / 0.045)
+	local horizon = math.clamp(1.15 + cfg.gkLead, 0.55, 1.7)
+	local steps = math.ceil(horizon / 0.04)
 	for i = 1, steps do
-		local ok, s = pcall(Physics.GetStateAtTime, st, now + i * 0.045, bw)
-		local p = ok and s and s.Position or nil
-		if p then
+		local ok, state = pcall(Physics.GetStateAtTime, st, now + i * 0.04, bw)
+		local p = ok and state and state.Position
+		if typeof(p) == "Vector3" then
 			local before = (prev - gf.mouth):Dot(gf.n)
 			local after = (p - gf.mouth):Dot(gf.n)
 			if before > 0 and after <= 0 then
-				local hit = prev:Lerp(p, before / math.max(before - after, 1e-4))
+				local alpha = before / math.max(before - after, 1e-4)
+				local hit = prev:Lerp(p, math.clamp(alpha, 0, 1))
 				local lateral = (hit - gf.mouth):Dot(gf.wAxis)
-				if math.abs(lateral) <= gf.wHalf + 1.5 and hit.Y <= gf.top + 1.5 then return hit, i * 0.045, lateral end
+				local vertical = hit.Y
+				if math.abs(lateral) <= gf.wHalf + 1.25 and vertical >= gf.bottom - 1 and vertical <= gf.top + 1.25 then
+					return hit, i * 0.04, lateral
+				end
 				return nil
 			end
 			prev = p
@@ -887,23 +895,39 @@ local function predictIntercept(gf, bw)
 	return nil
 end
 
+-- La estirada por teclado se conserva únicamente en PC; en móvil no se
+-- inyectan teclas ni se reemplazan los botones táctiles del juego.
 local function gkDive(side)
+	local UIS = game:GetService("UserInputService")
+	if UIS.TouchEnabled and not UIS.KeyboardEnabled then return false end
 	local key = side >= 0 and Enum.KeyCode.E or Enum.KeyCode.Q
 	if type(keypress) == "function" then
-		pcall(keypress, key)
-		task.delay(0.16, function() if type(keyrelease) == "function" then pcall(keyrelease, key) end end)
-		return
+		local ok = pcall(keypress, key)
+		if ok then
+			task.delay(0.14, function()
+				if type(keyrelease) == "function" then pcall(keyrelease, key) end
+			end)
+			return true
+		end
 	end
-	pcall(function()
-		local vim = game:GetService("VirtualInputManager")
-		vim:SendKeyEvent(true, key, false, game)
-		task.delay(0.16, function() pcall(function() vim:SendKeyEvent(false, key, false, game) end) end)
-	end)
+	return false
+end
+
+local function gkSetMove(root, target, deadzone)
+	local off = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
+	local dist = off.Magnitude
+	if dist > (deadzone or 0.55) then
+		S.gkMove = off.Unit
+	else
+		S.gkMove = nil
+	end
+	return dist
 end
 
 local function gkTick()
 	if not cfg.autoGK then
-		if S.gkMove then S.gkMove = nil end
+		S.gkMove = nil
+		GK.info = "desactivado"
 		return
 	end
 	local root, char = myRoot()
@@ -911,62 +935,75 @@ local function gkTick()
 	if not root or not hum or hum.Health <= 0 or not isGoalkeeper()
 		or char:GetAttribute("Ragdolled") or char:GetAttribute("Stunned") then
 		S.gkMove = nil
+		GK.info = "esperando portero activo"
 		return
 	end
-	local bp = Renderer.GetPosition()
-	local g = ownGoal()
-	if not bp or not g then S.gkMove = nil return end
-	local gf = goalFrame(g, bp)
-	local distGoal = (bp - gf.mouth).Magnitude
-	local owned = Renderer.GetOwnedUserId() == LP.UserId
-	if owned and not GK.owned and distGoal < 14 then S.saves += 1 end
-	GK.owned = owned
-	if owned then S.gkMove = nil GK.info = "balón en posesión" return end
-
-	local look = flat(workspace.CurrentCamera.CFrame.LookVector) or Vector3.new(0, 0, -1)
-	local right = look:Cross(Vector3.yAxis)
-	if right.Magnitude > 1e-3 then right = right.Unit end
-
-	local approaching = false
-	local st = Renderer.GetMovementState()
-	if type(st) == "table" and typeof(st.Velocity) == "Vector3" then
-		local v = Vector3.new(st.Velocity.X, 0, st.Velocity.Z)
-		local to = flat(gf.mouth - bp)
-		if to and v.Magnitude > 3 then approaching = v.Unit:Dot(to) > 0.6 end
+	local ball = Renderer.GetPosition()
+	local goal = ownGoal()
+	if not ball or not goal then
+		S.gkMove = nil
+		GK.info = "esperando balón/portería"
+		return
 	end
+
+	local gf = goalFrame(goal, ball)
+	local owned = Renderer.GetOwnedUserId() == LP.UserId
+	if owned and not GK.owned and (ball - gf.mouth).Magnitude < 14 then S.saves += 1 end
+	GK.owned = owned
+	if owned then
+		S.gkMove = nil
+		GK.info = "balón en posesión"
+		return
+	end
+
+	local depth = (ball - gf.mouth):Dot(gf.n)
+	local lateralBall = (ball - gf.mouth):Dot(gf.wAxis)
+	local halfSafe = math.max(0, gf.wHalf - 1.6)
+
+	-- Posición base: cubre el ángulo del balón sin abandonar la línea.
+	-- La proyección angular evita correr hasta la posición lateral del balón
+	-- cuando este todavía está lejos.
+	local keeperDepth = 3.25
+	local ratio = math.clamp(keeperDepth / math.max(math.abs(depth), keeperDepth), 0, 1)
+	local coverLateral = math.clamp(lateralBall * ratio, -halfSafe, halfSafe)
+	local cover = gf.mouth + gf.n * keeperDepth + gf.wAxis * coverLateral
+	cover = Vector3.new(cover.X, root.Position.Y, cover.Z)
 
 	local hit, tHit, lateral
-	if distGoal < cfg.gkRange and (approaching or distGoal < 18) then
-		hit, tHit, lateral = predictIntercept(gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
+	local distGoal = (ball - gf.mouth).Magnitude
+	if distGoal <= cfg.gkRange then
+		local ok, h, t, l = pcall(predictIntercept, gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
+		if ok then hit, tHit, lateral = h, t, l end
 	end
 
-	if hit then
-		local off = Vector3.new(hit.X - root.Position.X, 0, hit.Z - root.Position.Z)
-		local dist = off.Magnitude
-		if dist <= cfg.gkDive and tHit <= 0.45 + cfg.gkLead and tHit > 0.02
-			and os.clock() - GK.lastDive > 0.55 and (math.abs(lateral) > 1.6 or hit.Y - gf.bottom > 2.2) then
-			GK.lastDive = os.clock()
-			gkDive(off:Dot(right))
+	if hit and tHit then
+		-- Intercepción prioritaria: anticipa el punto de cruce, limitada al marco.
+		local hitLateral = math.clamp((hit - gf.mouth):Dot(gf.wAxis), -halfSafe, halfSafe)
+		local hitTarget = gf.mouth + gf.n * 1.8 + gf.wAxis * hitLateral
+		hitTarget = Vector3.new(hitTarget.X, root.Position.Y, hitTarget.Z)
+		local dist = gkSetMove(root, hitTarget, 0.45)
+		local side = (hit - root.Position):Dot(gf.wAxis)
+		local needsDive = math.abs(lateral or 0) > 1.5 or hit.Y - gf.bottom > 2.1
+		if needsDive and dist <= cfg.gkDive and tHit <= 0.48 + cfg.gkLead and tHit > 0.035
+			and os.clock() - GK.lastDive > 0.65 then
+				if gkDive(side) then GK.lastDive = os.clock() end
 		end
-		if dist > 0.7 then S.gkMove = off.Unit else S.gkMove = nil end
-		if dist <= 3 and tHit <= 0.3 and os.clock() > GK.snapUntil then
-			root.CFrame = CFrame.new(Vector3.new(hit.X, root.Position.Y, hit.Z)) * root.CFrame.Rotation
-			GK.snapUntil = os.clock() + 0.18
-			S.gkSnap = true
-			refreshGuard()
-			task.delay(0.35, function() if alive() then S.gkSnap = false refreshGuard() end end)
-		end
-		GK.info = string.format("tiro en %.2fs a %.1f studs", tHit, dist)
+		GK.lastTarget = hitTarget
+		GK.confidence = math.clamp(1 - tHit / 1.5, 0, 1)
+		GK.info = string.format("intercepción %.2fs · %.0f%%", tHit, GK.confidence * 100)
 		return
 	end
 
-	S.gkMove = nil
-	if cfg.gkHold and distGoal > 22 then
-		local hold = gf.mouth + gf.n * 3.5
-		local off = Vector3.new(hold.X - root.Position.X, 0, hold.Z - root.Position.Z)
-		if off.Magnitude > 3 then S.gkMove = off.Unit end
+	-- Sin cruce detectado, nunca se queda inmóvil lejos de su zona:
+	-- reajusta continuamente la cobertura y sigue el cambio de ángulo.
+	local moveDist = gkSetMove(root, cover, 0.8)
+	GK.lastTarget = cover
+	GK.confidence = 0
+	if depth < -2 then
+		GK.info = "balón detrás del plano del arco"
+	else
+		GK.info = string.format("cubriendo ángulo · %.1f studs", moveDist)
 	end
-	GK.info = string.format("balón a %.0f studs", distGoal)
 end
 
 -- ==========================================================
