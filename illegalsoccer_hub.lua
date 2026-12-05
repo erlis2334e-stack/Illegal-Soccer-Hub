@@ -1,6 +1,6 @@
 local function __EzeBoot()
 -- Coxter Hub · Illegal Soccer · v1.2.0
--- Archivo principal. Se actualiza aquí; el loader no se toca.
+-- Archivo principal de Coxter Hub. El loader apunta a esta versión.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
 local VERSION = "1.2.0"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
