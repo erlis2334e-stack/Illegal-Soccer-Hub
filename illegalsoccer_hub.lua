@@ -1142,6 +1142,16 @@ conn(RunService.Heartbeat:Connect(heartbeat))
 local gkTask = every(0.05, function()
 	if not cfg.autoGK then return end
 	gkTick()
+	-- Respaldo multiplataforma: si el controlador del juego no entrega un vector
+	-- nativo (caso observado en algunos controles táctiles), usar Humanoid:Move.
+	-- MoveDirection conserva la prioridad del jugador cuando está moviéndose.
+	if S.gkMove and not S.forceMove then
+		local root, char = myRoot()
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 and hum.MoveDirection.Magnitude <= 0.08 then
+			pcall(hum.Move, hum, S.gkMove, false)
+		end
+	end
 	if cfg.adapt then
 		local bp = Renderer.GetPosition()
 		local root = myRoot()
