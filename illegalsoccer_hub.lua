@@ -967,8 +967,17 @@ local function inspectDiveRuntime()
 end
 
 local function gkDive()
-	-- Se mantiene bloqueado hasta confirmar la firma real del handler.
-	return false
+	if not isGoalkeeper() or type(GKRole.Dive) ~= "function" then return false end
+	local ok, result = pcall(GKRole.Dive)
+	if not ok then
+		GK.info = "falló GKRole.Dive(): " .. tostring(result)
+		return false
+	end
+	GK.lastDive = os.clock()
+	GK.diveUntil = GK.lastDive + 0.42
+	S.gkMove = nil
+	Dive.fires += 1
+	return true
 end
 
 -- ---------- predicción ----------
@@ -1132,10 +1141,12 @@ local function gkTick()
 			local needsDive = needDist > 1.25 or (high and needDist > 0.55)
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
 				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
-				and now - GK.lastDive > 0.45 then
-				-- No se dispara una acción no verificada. Se informa el riesgo
-				-- y se mantiene el posicionamiento automático.
-				GK.info = string.format("tiro peligroso %.2fs · estirada no verificada", tHit)
+				and now - GK.lastDive > 0.55 then
+				if gkDive() then
+					GK.info = string.format("¡estirada automática! %.2fs", tHit)
+				else
+					GK.info = "tiro peligroso · " .. tostring(GK.info)
+				end
 			else
 				GK.info = string.format("intercepción %.2fs · %.1f studs", tHit, dist)
 			end
@@ -1280,7 +1291,8 @@ local function heartbeat(dt)
 end
 conn(RunService.Heartbeat:Connect(heartbeat))
 
-local gkTask = every(0.05, function()
+local gkTask
+gkTask = every(0.05, function()
 	if not cfg.autoGK then return end
 	gkTick()
 	if cfg.adapt then
