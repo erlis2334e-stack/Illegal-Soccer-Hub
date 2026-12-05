@@ -940,7 +940,7 @@ local function inspectDiveRuntime()
 	local found = 0
 	for _, d in ipairs(pg:GetDescendants()) do
 		if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("ImageButton") then
-			local txt = d:IsA("TextLabel") or d:IsA("TextButton") and d.Text or ""
+			local txt = (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text or ""
 			if type(txt) == "string" then
 				local low = txt:lower()
 				if low:find("estirada", 1, true) or low:find("dive", 1, true) then
