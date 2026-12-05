@@ -1176,7 +1176,8 @@ local function gkTick()
 			end
 			local needDist = math.abs(lateral or 0)
 			local high = (hit.Y - gf.bottom) > 2.1
-			local needsDive = needDist > 1.25 or (high and needDist > 0.55)
+			-- Evita estiradas laterales por pequeñas desviaciones: el centro se cubre con la posición/guardia.
+			local needsDive = needDist > 2.5 or (high and needDist > 1.25)
 			if needsDive and needDist <= math.max(cfg.gkDive, 3)
 				and tHit <= math.clamp(needDist / 16 + 0.10, 0.10, 0.55) + cfg.gkLead
 				and now - GK.lastDive > 0.55 then
