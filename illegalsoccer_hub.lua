@@ -901,14 +901,73 @@ local function manualNow()
 	return next(GK.manualTouches) ~= nil or next(GK.manualKeys) ~= nil
 end
 
--- ---------- activación de estirada ----------
--- Intencionadamente desactivada: el archivo del hub no contiene la firma
--- verificada del handler de GKRole ni el mapeo real del botón móvil.
--- No se escanean botones, no se disparan conexiones, no se envían teclas
--- y no se simulan toques. Así se evita activar Patear/Pase/Globo/Saltar.
-local Dive = { ready = false, mode = "estirada no verificada", fires = 0 }
+-- ---------- inspección segura del mecanismo de estirada ----------
+-- No ejecuta handlers ni pulsa controles. Recoge las exportaciones reales
+-- del módulo y la estructura del control visible para identificar la firma.
+local Dive = { ready = false, mode = "mecanismo pendiente de inspección", fires = 0, inspected = false }
+
+local function inspectDiveRuntime()
+	local function emit(s) warn("[EzeGK-DIAG] " .. tostring(s)) end
+	local function keysOf(t, label)
+		local keys = {}
+		for k, v in pairs(t) do
+			if type(k) == "string" then
+				table.insert(keys, k .. (type(v) == "function" and "()" or ""))
+			end
+		end
+		table.sort(keys)
+		emit(label .. " exports: " .. (#keys > 0 and table.concat(keys, ", ") or "(vacío)"))
+		for k, v in pairs(t) do
+			if type(k) == "string" and type(v) == "function"
+				and (k:lower():find("dive", 1, true) or k:lower():find("input", 1, true)
+				or k:lower():find("goal", 1, true) or k:lower():find("keeper", 1, true)) then
+				local sig = "firma no disponible"
+				if debug and type(debug.info) == "function" then
+					local ok, n, variadic = pcall(debug.info, v, "a")
+					if ok then sig = "parámetros=" .. tostring(n) .. ", variadic=" .. tostring(variadic) end
+				end
+				emit(label .. "." .. k .. " " .. sig)
+			end
+		end
+	end
+
+	emit("inicio de inspección; no se ejecutará ninguna acción")
+	keysOf(GKRole, "GKRole")
+	keysOf(Controls, "Controls")
+
+	local pg = LP:FindFirstChildOfClass("PlayerGui")
+	if not pg then emit("PlayerGui no disponible") return end
+	local found = 0
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("ImageButton") then
+			local txt = d:IsA("TextLabel") or d:IsA("TextButton") and d.Text or ""
+			if type(txt) == "string" then
+				local low = txt:lower()
+				if low:find("estirada", 1, true) or low:find("dive", 1, true) then
+					found += 1
+					emit("etiqueta " .. d:GetFullName() .. " class=" .. d.ClassName
+						.. " text=" .. txt .. " pos=" .. tostring(d.AbsolutePosition)
+						.. " size=" .. tostring(d.AbsoluteSize))
+					local parent = d.Parent
+					if parent then
+						for _, b in ipairs(parent:GetDescendants()) do
+							if b:IsA("GuiButton") then
+								emit("botón relacionado " .. b:GetFullName() .. " class=" .. b.ClassName
+									.. " visible=" .. tostring(b.Visible) .. " active=" .. tostring(b.Active)
+									.. " text=" .. tostring(b:IsA("TextButton") and b.Text or ""))
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	emit("etiquetas coincidentes: " .. tostring(found))
+	emit("fin de inspección; no se pulsó ningún botón")
+end
 
 local function gkDive()
+	-- Se mantiene bloqueado hasta confirmar la firma real del handler.
 	return false
 end
 
@@ -994,6 +1053,12 @@ local function gkTick()
 
 	local root, char = myRoot()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not Dive.inspected then
+		Dive.inspected = true
+		task.delay(1.5, function()
+			if alive() then pcall(inspectDiveRuntime) end
+		end)
+	end
 	if not root or not hum or hum.Health <= 0 or not isGoalkeeper()
 		or char:GetAttribute("Ragdolled") or char:GetAttribute("Stunned") then
 		GK.info = "esperando portero activo"
@@ -1358,7 +1423,7 @@ gks:Slider({ name = "Distancia de estirada", min = 3, max = 16, default = cfg.gk
 gks:Slider({ name = "Anticipación (ping)", min = 0, max = 0.4, default = cfg.gkLead, decimals = 2, Callback = setCfg("gkLead") })
 gks:Slider({ name = "Rango de detección", min = 30, max = 120, default = cfg.gkRange, decimals = 0, Callback = setCfg("gkRange") })
 toggle(gks, "Mantener posición en la línea", "gkHold")
-gks:Label({ name = "Solo actúa si eres portero. Predice y se posiciona; la estirada automática queda desactivada hasta verificar el evento real del juego." })
+gks:Label({ name = "Inspección segura del módulo GKRole y del control Dive; no activa habilidades. Revisa la consola [EzeGK-DIAG] para completar la conexión de estirada." })
 local gki = gkTab:Section({ name = "Estado", side = "right" })
 liveLabel(gki, function() return "Portero: " .. (isGoalkeeper() and "sí" or "no") end)
 liveLabel(gki, function() return "Balón: " .. GK.info end)
