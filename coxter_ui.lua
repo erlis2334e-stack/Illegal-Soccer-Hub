@@ -823,7 +823,7 @@ function library:window(props)
 		if not gpe and i.KeyCode == toggleKey and not win._pickingKey then win.toggle_menu() end
 	end))
 
-	local openBtn = new("TextButton", { Parent = screen, Size = dim2(0, 50, 0, 50), BackgroundColor3 = WHITE, Text = "", AutoButtonColor = false, ZIndex = 40,
+	local openBtn = new("TextButton", { Parent = screen, Size = dim2(0, 50, 0, 50), BackgroundColor3 = WHITE, Text = "", AutoButtonColor = false, Active = true, Selectable = false, ZIndex = 40,
 		Position = settings.openPos and dim2(0, settings.openPos[1], 0, settings.openPos[2]) or dim2(0, 16, 0.5, -25) })
 	pill(openBtn)
 	accent_gradient(openBtn, 45)
@@ -832,7 +832,21 @@ function library:window(props)
 	do
 		local dragging, moved, start, startPos
 		local press
-		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then press, dragging, moved, start, startPos = i, true, false, i.Position, openBtn.Position end end))
+		local openedOnPress = false
+		-- En Delta móvil, Activated puede no llegar a dispararse en botones flotantes.
+		-- Si el menú está oculto, restaurarlo directamente al recibir el toque sobre CH.
+		track(openBtn.InputBegan:Connect(function(i)
+			if not is_press(i) then return end
+			moved = false
+			if not main.Visible then
+				openedOnPress = true
+				dragging = false
+				win.toggle_menu(true)
+				return
+			end
+			openedOnPress = false
+			press, dragging, start, startPos = i, true, i.Position, openBtn.Position
+		end))
 		track(uis.InputChanged:Connect(function(i)
 			if dragging and is_move(i) and same_pointer(press, i) then
 				local d = i.Position - start
@@ -851,27 +865,12 @@ function library:window(props)
 				end
 			end
 		end))
-		-- Restauración táctil redundante: Activated y InputEnded del propio botón.
-		-- No dependemos de que Delta propague el InputEnded global con el mismo InputObject.
-		local pressAt = 0
-		local function activate_open_button()
-			if moved or not openBtn.Parent then return end
-			-- El botón CH restaura una ventana oculta de forma explícita.
-			-- Si está visible (porque el usuario dejó el botón activado), permite ocultarla.
+		track(openBtn.Activated:Connect(function()
+			if not openBtn.Parent or moved then return end
+			-- Evita que Activated vuelva a ocultar el menú que acabamos de abrir
+			-- desde InputBegan en móvil.
+			if openedOnPress then openedOnPress = false return end
 			win.toggle_menu(not main.Visible)
-		end
-		track(openBtn.InputBegan:Connect(function(i)
-			if is_press(i) then pressAt = os.clock() end
-		end))
-		track(openBtn.Activated:Connect(activate_open_button))
-		track(openBtn.InputEnded:Connect(function(i)
-			if not is_press(i) or moved or pressAt == 0 then return end
-			if os.clock() - pressAt > 0.7 then pressAt = 0 return end
-			pressAt = 0
-			task.delay(TAP_FALLBACK_DELAY, function()
-				-- Si Activated ya restauró la ventana, no volver a alternarla.
-				if openBtn.Parent and not moved and not main.Visible then win.toggle_menu(true) end
-			end)
 		end))
 	end
 	-- Una posición guardada fuera de la pantalla dejaría el botón inalcanzable.
