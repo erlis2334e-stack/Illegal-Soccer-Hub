@@ -851,19 +851,25 @@ function library:window(props)
 				end
 			end
 		end))
-		-- Activated es la vía principal; si no llega tras soltar un toque corto, se abre igual.
-		local lastActivated, pressAt = 0, 0
-		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then pressAt = os.clock() end end))
-		track(openBtn.Activated:Connect(function()
-			lastActivated = os.clock()
-			if moved then return end
-			win.toggle_menu()
+		-- Restauración táctil redundante: Activated y InputEnded del propio botón.
+		-- No dependemos de que Delta propague el InputEnded global con el mismo InputObject.
+		local pressAt = 0
+		local function activate_open_button()
+			if moved or not openBtn.Parent then return end
+			-- El botón CH restaura una ventana oculta de forma explícita.
+			-- Si está visible (porque el usuario dejó el botón activado), permite ocultarla.
+			win.toggle_menu(not main.Visible)
+		end
+		track(openBtn.InputBegan:Connect(function(i)
+			if is_press(i) then pressAt = os.clock() end
 		end))
-		track(uis.InputEnded:Connect(function(i)
-			if not (is_press(i) and same_pointer(press, i)) or moved or os.clock() - pressAt > 0.6 then return end
-			local released = os.clock()
+		track(openBtn.Activated:Connect(activate_open_button))
+		track(openBtn.InputEnded:Connect(function(i)
+			if not is_press(i) or moved or pressAt == 0 then return end
+			if os.clock() - pressAt > 0.7 then pressAt = 0 return end
+			pressAt = 0
 			task.delay(TAP_FALLBACK_DELAY, function()
-				if lastActivated < released - 0.05 and not moved then win.toggle_menu() end
+				if openBtn.Parent and not moved then activate_open_button() end
 			end)
 		end))
 	end
