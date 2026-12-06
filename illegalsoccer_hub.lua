@@ -5,10 +5,10 @@
 -- ==========================================================
 -- CONFIGURACIÓN DEL SCRIPT
 -- ==========================================================
-local VERSION = "1.4.2"
+local VERSION = "1.4.3"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
-local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261206-0125"
+local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261206-0200"
 local GK_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_gk.lua?v=20261206-0125"
 local CONTROL_CHECK_DELAY = 1
 local DEFAULT_LANGUAGE = "es"
