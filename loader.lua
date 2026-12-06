@@ -1,6 +1,6 @@
 -- Coxter Hub - remote loader
 -- ===== CONFIGURACIÓN =====
-local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261205-1940"
+local URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/illegalsoccer_hub.lua?v=20261206-0110"
 local MIN_SIZE = 1000
 
 local function traceError(err)

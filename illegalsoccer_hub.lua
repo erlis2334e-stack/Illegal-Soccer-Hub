@@ -1,14 +1,16 @@
--- Coxter Hub · Illegal Soccer · v1.3.1
+-- Coxter Hub · Illegal Soccer · v1.4.1
 -- Archivo principal de Coxter Hub. El loader apunta a esta versión.
 -- Configuración en illegalsoccer_hub_cfg.json · Registro en illegalsoccer_shotlog.txt
 
 -- ==========================================================
 -- CONFIGURACIÓN DEL SCRIPT
 -- ==========================================================
-local VERSION = "1.3.1"
+local VERSION = "1.4.1"
 local CFG_FILE = "illegalsoccer_hub_cfg.json"
 local LOG_FILE = "illegalsoccer_shotlog.txt"
-local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261205-1940"
+local UI_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_ui.lua?v=20261206-0110"
+local GK_URL = "https://raw.githubusercontent.com/erlis2334e-stack/Illegal-Soccer-Hub/main/coxter_gk.lua?v=20261206-0110"
+local CONTROL_CHECK_DELAY = 1
 local DEFAULT_LANGUAGE = "es"
 local AIMBOT_BIND = "CoxterHubAimbot"
 local FLICK_BIND = "CoxterHubFlickAssist"
@@ -79,25 +81,33 @@ local DEFAULTS = {
 	reach = false, reachDist = 4.5,
 	tackleAssist = false, tackleRange = 20,
 	flickAssist = false, flickReach = 10,
-	autoGK = false, gkDive = 12, gkLead = 0.12, gkRange = 70, gkHold = true,
+	autoGK = false, gkDive = 12, gkLead = 0.12, gkRange = 90, gkHold = true,
+	gkSensitivity = 0.5, gkReaction = 0.07, gkHorizon = 2, gkPrecision = 2, gkMargin = 0.75,
+	gkRate = 30, gkDepth = 4.5, gkManualPause = 0.5, gkUseDive = true, gkJump = true, gkClaim = true,
 	language = DEFAULT_LANGUAGE,
 	antiLag = false, alEffects = true, alLight = true, alCrowd = false,
 	adapt = true, debug = false,
 }
 local cfg = table.clone(DEFAULTS)
-pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG_FILE))) do if cfg[k] ~= nil then cfg[k] = v end end end)
+pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG_FILE))) do if cfg[k] ~= nil and type(v) == type(cfg[k]) then cfg[k] = v end end end)
 cfg.speed, cfg.gkSpeed = math.clamp(cfg.speed, 1, 3), math.clamp(cfg.gkSpeed, 1, 3)
 cfg.reachDist = math.clamp(cfg.reachDist, 3, 5)
 cfg.gkDive = math.clamp(cfg.gkDive, 3, 24)
 cfg.gkLead = math.clamp(cfg.gkLead, 0, 0.4)
-cfg.gkRange = math.clamp(cfg.gkRange, 30, 120)
+cfg.gkRange = math.clamp(cfg.gkRange, 30, 140)
+for key, range in pairs({
+	gkSensitivity = { 0, 1 }, gkReaction = { 0, 0.25 }, gkHorizon = { 1, 3 }, gkPrecision = { 1, 3 },
+	gkMargin = { 0, 2 }, gkRate = { 15, 60 }, gkDepth = { 2.5, 8 }, gkManualPause = { 0.2, 1.5 },
+}) do
+	cfg[key] = math.clamp(cfg[key], range[1], range[2])
+end
 cfg.language = cfg.language == "en" and "en" or "es"
 local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
 
 S = {
 	conns = {}, restore = {}, cfg = cfg, aimed = 0, dribbles = 0, reaches = 0, tackles = 0,
 	flicks = 0, saves = 0, lastShot = "-", curveSign = 1, charging = false,
-	gkMove = nil, gkSnap = false, flickSnap = false, fps = 60, corrections = 0,
+	gkSnap = false, flickSnap = false, fps = 60, corrections = 0,
 }
 G.CoxterHubState = S
 local function alive() return G.CoxterHubState == S end
@@ -117,7 +127,8 @@ function S.Unload()
 		G.CoxterHubState = nil
 		G.CoxterHub = nil
 	end
-	S.gkMove, S.gkSnap, S.flickSnap = nil, false, false
+	S.gkSnap, S.flickSnap = false, false
+	if S.gkAI then pcall(S.gkAI.reset) end
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
 	table.clear(S.conns)
 	for i = #S.restore, 1, -1 do pcall(S.restore[i]) end
@@ -167,6 +178,12 @@ local runOk, Library = xpcall(uiChunk, traceError)
 assert(runOk, "Falló la inicialización de coxter_ui.lua: " .. tostring(Library))
 assert(type(Library) == "table" and type(Library.window) == "function", "coxter_ui.lua no devolvió una biblioteca válida")
 S.lib = Library
+local gkOk, gkSource = pcall(function() return game:HttpGet(GK_URL) end)
+assert(gkOk and type(gkSource) == "string" and #gkSource > 1000, "No se pudo descargar coxter_gk.lua: " .. tostring(gkSource))
+local gkChunk, gkError = loadstring(gkSource)
+assert(type(gkChunk) == "function", "No se pudo compilar coxter_gk.lua: " .. tostring(gkError))
+local newKeeperAI = gkChunk()
+assert(type(newKeeperAI) == "function", "coxter_gk.lua no devolvió la IA de portero")
 if not alive() then pcall(function() Library:Unload() end) return end
 Library:set_language(cfg.language)
 local function T(key, ...) return Library:T(key, ...) end
@@ -800,8 +817,15 @@ patch(CharCtl, "GetMoveCommand", function(orig)
 	return function(char, ...)
 		local command = orig(char, ...)
 		if char ~= LP.Character then return command end
-		local assist = S.forceMove or S.gkMove
-		if typeof(assist) ~= "Vector3" or assist.Magnitude < 1e-3 then return command end
+		local assist = S.forceMove
+		if typeof(assist) ~= "Vector3" or assist.Magnitude < 1e-3 then
+			-- La IA de portero solo actúa cuando el joystick o las teclas están sueltos.
+			if S.gkAI and alive() then
+				local ok, result = pcall(S.gkAI.command, command)
+				if ok then return result end
+			end
+			return command
+		end
 		if typeof(command) ~= "Vector3" then return assist end
 		local combined = command + assist
 		return combined.Magnitude > 1 and combined.Unit or combined
@@ -895,12 +919,15 @@ local function reachTick()
 end
 
 -- ==========================================================
--- AUTO PORTERO
+-- AUTO PORTERO: adaptador entre la IA (coxter_gk.lua) y el juego
 -- ==========================================================
-local GK = { lastDive = 0, owned = false, info = "-", snapUntil = 0 }
-S.gk = GK
+local UIS = game:GetService("UserInputService")
+local goalSide = setmetatable({}, { __mode = "k" })
 
-local function goalFrame(g, fromPos)
+-- El frente de la portería apunta al campo (hacia la portería contraria), no al balón.
+local function goalFrame(ball)
+	local g = ownGoal()
+	if not g then return nil end
 	local cf, sz = g.CFrame, g.Size
 	local wAxis, wHalf, dAxis, dHalf
 	if sz.X >= sz.Z then
@@ -908,115 +935,135 @@ local function goalFrame(g, fromPos)
 	else
 		wAxis, wHalf, dAxis, dHalf = cf.LookVector, sz.Z / 2, cf.RightVector, sz.X / 2
 	end
-	local n = (fromPos - cf.Position):Dot(dAxis) >= 0 and dAxis or -dAxis
+	local side = goalSide[g]
+	if not side then
+		local container = g.Parent and g.Parent.Parent
+		for _, other in ipairs(goalParts()) do
+			if other ~= g and other.Parent and other.Parent.Parent == container then
+				local toward = (other.Position - cf.Position):Dot(dAxis)
+				if math.abs(toward) > 40 then side = toward > 0 and 1 or -1 break end
+			end
+		end
+		if not side then
+			local reference = ball
+			if not reference then
+				local root = myRoot()
+				reference = root and root.Position
+			end
+			if not reference then return nil end
+			side = (reference - cf.Position):Dot(dAxis) >= 0 and 1 or -1
+		end
+		goalSide[g] = side
+	end
+	local n = dAxis * side
 	return {
 		mouth = cf.Position + n * dHalf, n = n, wAxis = wAxis, wHalf = wHalf,
 		bottom = cf.Position.Y - sz.Y / 2, top = cf.Position.Y + sz.Y / 2,
 	}
 end
 
-local function predictIntercept(gf, bw)
-	local p0 = Renderer.GetPosition()
-	local st = Renderer.GetMovementState()
-	if not p0 or type(st) ~= "table" then return nil end
-	local now = workspace:GetServerTimeNow()
-	local prev = p0
-	local horizon = math.clamp(1.1 + cfg.gkLead, 0.5, 1.6)
-	local steps = math.ceil(horizon / 0.045)
-	for i = 1, steps do
-		local ok, state = pcall(Physics.GetStateAtTime, st, now + i * 0.045, bw)
-		local p = ok and state and state.Position or nil
-		if p then
-			local before = (prev - gf.mouth):Dot(gf.n)
-			local after = (p - gf.mouth):Dot(gf.n)
-			if before > 0 and after <= 0 then
-				local hit = prev:Lerp(p, before / math.max(before - after, 1e-4))
-				local lateral = (hit - gf.mouth):Dot(gf.wAxis)
-				local margin = 0.75
-				if math.abs(lateral) <= gf.wHalf - margin
-					and hit.Y >= gf.bottom + margin and hit.Y <= gf.top - margin then
-					return hit, i * 0.045, lateral
-				end
-				return nil
+-- En táctil: si la estirada ocultara los controles móviles, se devuelven a su estado previo.
+local function guardTouchControls()
+	if not UIS.TouchEnabled then return end
+	local ok, restore = pcall(function()
+		local gui = game:GetService("GuiService")
+		local playerGui = LP:FindFirstChildOfClass("PlayerGui")
+		local touchGui = playerGui and playerGui:FindFirstChild("TouchGui")
+		local controls, visible = gui.TouchControlsEnabled, touchGui and touchGui.Enabled
+		return function()
+			if controls == true and gui.TouchControlsEnabled == false then
+				gui.TouchControlsEnabled = true
+				logLine("TouchControlsEnabled restaurado")
 			end
-			prev = p
+			if visible == true and touchGui.Parent and touchGui.Enabled == false then
+				touchGui.Enabled = true
+				logLine("TouchGui restaurado")
+			end
 		end
+	end)
+	if ok then task.delay(CONTROL_CHECK_DELAY, function() pcall(restore) end) end
+end
+
+local function inputName()
+	local ok, value = pcall(function() return UIS:GetLastInputType() end)
+	return ok and tostring(value) or "?"
+end
+
+local boundary, boundaryAt = nil, -1
+local function ballBoundary()
+	local now = os.clock()
+	if now - boundaryAt > 0.2 then
+		local ok, value = pcall(ChargePathPreview.GetChargeBoundaryWorld, LP)
+		boundary, boundaryAt = ok and value or nil, now
 	end
+	return boundary
+end
+
+local function safe(fn, ...)
+	local ok, value = pcall(fn, ...)
+	if ok then return value end
 	return nil
 end
 
--- Dive nativo del juego: no simula teclas y deja que el controlador móvil/PC
--- determine la dirección a partir del movimiento de intercepción.
-local function gkDive()
-	local ok, result = pcall(GKRole.Dive)
-	return ok and result ~= false
-end
-
-local function gkTick()
-	if not cfg.autoGK then
-		if S.gkMove then S.gkMove = nil end
-		return
-	end
-	local root, char = myRoot()
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not root or not hum or hum.Health <= 0 or not isGoalkeeper()
-		or char:GetAttribute("Ragdolled") or char:GetAttribute("Stunned") then
-		S.gkMove = nil
-		return
-	end
-	local bp = Renderer.GetPosition()
-	local g = ownGoal()
-	if not bp or not g then S.gkMove = nil return end
-	local gf = goalFrame(g, bp)
-	local distGoal = (bp - gf.mouth).Magnitude
-	local owned = Renderer.GetOwnedUserId() == LP.UserId
-	if owned and not GK.owned and distGoal < 14 then S.saves += 1 end
-	GK.owned = owned
-	if owned then S.gkMove = nil GK.info = T("gk.owned") return end
-
-	local approaching = false
-	local st = Renderer.GetMovementState()
-	if type(st) == "table" and typeof(st.Velocity) == "Vector3" then
-		local v = Vector3.new(st.Velocity.X, 0, st.Velocity.Z)
-		local to = flat(gf.mouth - bp)
-		if to and v.Magnitude > 3 then approaching = v.Unit:Dot(to) > 0.6 end
-	end
-
-	local hit, tHit, lateral
-	if distGoal < cfg.gkRange and (approaching or distGoal < 18) then
-		hit, tHit, lateral = predictIntercept(gf, ChargePathPreview.GetChargeBoundaryWorld(LP))
-	end
-
-	if hit then
-		local off = Vector3.new(hit.X - root.Position.X, 0, hit.Z - root.Position.Z)
-		local dist = off.Magnitude
-		local keeperLateral = (root.Position - gf.mouth):Dot(gf.wAxis)
-		local lateralReach = math.abs(lateral - keeperLateral)
-		local move = dist > 0.7 and off.Unit or nil
-		-- El ajuste configurado limita el desplazamiento lateral que se intenta cubrir;
-		-- no altera la fuerza física de la animación de estirada.
-		if lateralReach <= cfg.gkDive and dist > 0.7 then
-			S.gkMove = move
-		else
-			S.gkMove = nil
+local GKAI = newKeeperAI({
+	cfg = cfg,
+	localUserId = LP.UserId,
+	ballRadius = Physics.BallRadius,
+	now = os.clock,
+	serverNow = function() return workspace:GetServerTimeNow() end,
+	getBall = function() return safe(Renderer.GetPosition) end,
+	getState = function() return safe(Renderer.GetMovementState) end,
+	getOwner = function() return safe(Renderer.GetOwnedUserId) end,
+	isHidden = function() return safe(Renderer.IsHidden) == true end,
+	predict = function(state, at)
+		local result = safe(Physics.GetStateAtTime, state, at, ballBoundary())
+		return result and result.Position
+	end,
+	goal = goalFrame,
+	keeper = function()
+		local root, char = myRoot()
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum then return nil end
+		local speed = safe(AM.GetBaseWalkSpeed, char)
+		if type(speed) ~= "number" or speed <= 0 then speed = hum.WalkSpeed end
+		if type(speed) ~= "number" or speed <= 0 then speed = 16 end
+		return {
+			pos = root.Position, speed = speed, isKeeper = isGoalkeeper(),
+			blocked = hum.Health <= 0 or char:GetAttribute("Ragdolled") == true or char:GetAttribute("Stunned") == true,
+		}
+	end,
+	carrier = function(userId)
+		local character = safe(function() return Actors.GetCharacter(Actors.GetByUserId(userId)) end)
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root then return nil end
+		local team, theirs = myTeam(), safe(Teams.GetCharacterTeamName, character)
+		return { pos = root.Position, look = root.CFrame.LookVector, enemy = not (team and theirs == team) }
+	end,
+	nearestEnemy = function(point)
+		local best
+		for _, other in ipairs(otherCharacters()) do
+			if other.enemy and other.root.Parent then
+				local d = Vector3.new(other.root.Position.X - point.X, 0, other.root.Position.Z - point.Z).Magnitude
+				if not best or d < best then best = d end
+			end
 		end
-		if tHit <= 0.45 + cfg.gkLead and tHit > 0.02
-			and lateralReach <= cfg.gkDive and os.clock() - GK.lastDive > 0.8 then
-			GK.lastDive = os.clock()
-			gkDive()
-		end
-		GK.info = T("gk.shot", tHit, lateralReach, cfg.gkDive)
-		return
-	end
-
-	S.gkMove = nil
-	if cfg.gkHold and distGoal > 22 then
-		local hold = gf.mouth + gf.n * 3.5
-		local off = Vector3.new(hold.X - root.Position.X, 0, hold.Z - root.Position.Z)
-		if off.Magnitude > 3 then S.gkMove = off.Unit end
-	end
-	GK.info = T("gk.distance", distGoal)
-end
+		return best
+	end,
+	-- Estirada nativa del juego: no se simulan teclas ni toques.
+	dive = function()
+		guardTouchControls()
+		local before = inputName()
+		local ok, err = pcall(GKRole.Dive)
+		logLine(string.format("dive ok=%s %s input %s -> %s", tostring(ok), tostring(err), before, inputName()))
+	end,
+	jump = function()
+		local _, char = myRoot()
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then pcall(function() hum.Jump = true end) end
+	end,
+	onSave = function() S.saves += 1 end,
+})
+S.gkAI = GKAI
 
 -- ==========================================================
 -- ANTI-LAG VISUAL
@@ -1142,15 +1189,13 @@ conn(RunService.Heartbeat:Connect(heartbeat))
 
 local gkTask
 gkTask = every(0.05, function()
-	if not cfg.autoGK then S.gkMove = nil return end
-	gkTick()
-	if cfg.adapt then
-		local bp = Renderer.GetPosition()
-		local root = myRoot()
-		gkTask.dt = (bp and root and (bp - root.Position).Magnitude < 35) and 0.03 or 0.06
-	else
-		gkTask.dt = 0.04
+	if not cfg.autoGK then
+		if GKAI.state ~= "idle" then GKAI.reset() end
+		gkTask.dt = 0.25
+		return
 	end
+	GKAI.step()
+	gkTask.dt = GKAI.nextInterval()
 end, "Auto GK")
 every(0.05, function() if cfg.autoDribble then tryDribble(nil) end end, "Auto Dribble")
 every(1, function() if cfg.reach then reachTick() end end, "Reach")
@@ -1272,16 +1317,35 @@ liveLabel(cvs, function() return T("curve.assisted", S.aimed) end)
 
 local gkTab = win:Tab({ name = T("tab.gk"), icon = "lucide:shield" })
 local gks = gkTab:Section({ name = T("sec.autogk"), side = "left" })
-toggle(gks, "gk.enable", "autoGK", function() if not cfg.autoGK then S.gkMove = nil end end)
-slider(gks, "gk.dive", "gkDive", 3, 24, 1)
-slider(gks, "gk.lead", "gkLead", 0, 0.4, 2)
-slider(gks, "gk.range", "gkRange", 30, 120, 0)
+toggle(gks, "gk.enable", "autoGK", function() GKAI.reset() end)
 toggle(gks, "gk.hold", "gkHold")
+toggle(gks, "gk.use_dive", "gkUseDive")
+toggle(gks, "gk.jump", "gkJump")
+toggle(gks, "gk.claim", "gkClaim")
+slider(gks, "gk.depth", "gkDepth", 2.5, 8, 1)
+slider(gks, "gk.dive", "gkDive", 3, 24, 1)
+slider(gks, "gk.manual", "gkManualPause", 0.2, 1.5, 2)
 note(gks, "gk.help")
+local gka = gkTab:Section({ name = T("sec.gk_tuning"), side = "right" })
+slider(gka, "gk.sensitivity", "gkSensitivity", 0, 1, 2)
+slider(gka, "gk.reaction", "gkReaction", 0, 0.25, 2)
+slider(gka, "gk.lead", "gkLead", 0, 0.4, 2)
+slider(gka, "gk.range", "gkRange", 30, 140, 0)
+slider(gka, "gk.horizon", "gkHorizon", 1, 3, 1)
+slider(gka, "gk.precision", "gkPrecision", 1, 3, 0)
+slider(gka, "gk.margin", "gkMargin", 0, 2, 2)
+slider(gka, "gk.rate", "gkRate", 15, 60, 0)
 local gki = gkTab:Section({ name = T("sec.gk_status"), side = "right" })
 liveLabel(gki, function() return T("gk.is", isGoalkeeper() and T("common.yes") or T("common.no")) end)
-liveLabel(gki, function() return T("gk.ball", GK.info) end)
+liveLabel(gki, function() return T("gk.state", T("gk.st." .. (cfg.autoGK and GKAI.state or "idle"))) end)
+liveLabel(gki, function() return T("gk.play", T("gk.kind." .. GKAI.kind)) end)
+liveLabel(gki, function()
+	if GKAI.time then return T("gk.ball", T("gk.eta", GKAI.time)) end
+	if cfg.autoGK and GKAI.distance then return T("gk.ball", T("gk.distance", GKAI.distance)) end
+	return T("gk.ball", "-")
+end)
 liveLabel(gki, function() return T("gk.saves", S.saves) end)
+liveLabel(gki, function() return T("gk.dives", GKAI.dives or 0) end)
 
 local function restartAntiLag() if cfg.antiLag then alToggle(false) alToggle(true) end end
 local pf = win:Tab({ name = T("tab.performance"), icon = "lucide:gauge" })

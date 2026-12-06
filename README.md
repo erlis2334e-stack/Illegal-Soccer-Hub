@@ -1,6 +1,6 @@
 # Coxter Hub
 
-Script de cliente para Roblox, versión indicada en el código fuente: **1.3.1**. Incluye interfaz en español e inglés.
+Script de cliente para Roblox, versión indicada en el código fuente: **1.4.1**. Incluye interfaz en español e inglés.
 
 ## Personalización
 - Nombre de la interfaz: **Coxter Hub**.
@@ -9,6 +9,7 @@ Script de cliente para Roblox, versión indicada en el código fuente: **1.3.1**
 ## Archivos
 - `illegalsoccer_hub.lua`: código fuente principal.
 - `coxter_ui.lua`: interfaz Coxter y tabla central de traducciones.
+- `coxter_gk.lua`: IA de portero (predicción, posicionamiento y atajadas).
 - `loader.lua`: descarga el archivo principal desde GitHub Raw e informa errores de descarga, compilación o ejecución.
 - `README.md`: documentación del proyecto.
 
