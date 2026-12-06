@@ -869,7 +869,8 @@ function library:window(props)
 			if os.clock() - pressAt > 0.7 then pressAt = 0 return end
 			pressAt = 0
 			task.delay(TAP_FALLBACK_DELAY, function()
-				if openBtn.Parent and not moved then activate_open_button() end
+				-- Si Activated ya restauró la ventana, no volver a alternarla.
+				if openBtn.Parent and not moved and not main.Visible then win.toggle_menu(true) end
 			end)
 		end))
 	end
