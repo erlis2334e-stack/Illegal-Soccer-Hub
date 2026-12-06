@@ -832,19 +832,20 @@ function library:window(props)
 	do
 		local dragging, moved, start, startPos
 		local press
-		local openedOnPress = false
-		-- En Delta móvil, Activated puede no llegar a dispararse en botones flotantes.
-		-- Si el menú está oculto, restaurarlo directamente al recibir el toque sobre CH.
+		local suppressActivated = false
+		-- Respaldo global: algunos ejecutores no entregan InputBegan/Activated
+		-- al TextButton flotante aunque el resto de la GUI sí reciba los toques.
+		track(uis.InputBegan:Connect(function(i)
+			if main.Visible or not openBtn.Visible or not is_press(i) then return end
+			local p, a, s = i.Position, openBtn.AbsolutePosition, openBtn.AbsoluteSize
+			if p.X < a.X or p.X > a.X + s.X or p.Y < a.Y or p.Y > a.Y + s.Y then return end
+			suppressActivated = true
+			win.toggle_menu(true)
+			task.delay(0.6, function() suppressActivated = false end)
+		end))
 		track(openBtn.InputBegan:Connect(function(i)
-			if not is_press(i) then return end
+			if not is_press(i) or not main.Visible then return end
 			moved = false
-			if not main.Visible then
-				openedOnPress = true
-				dragging = false
-				win.toggle_menu(true)
-				return
-			end
-			openedOnPress = false
 			press, dragging, start, startPos = i, true, i.Position, openBtn.Position
 		end))
 		track(uis.InputChanged:Connect(function(i)
@@ -867,9 +868,7 @@ function library:window(props)
 		end))
 		track(openBtn.Activated:Connect(function()
 			if not openBtn.Parent or moved then return end
-			-- Evita que Activated vuelva a ocultar el menú que acabamos de abrir
-			-- desde InputBegan en móvil.
-			if openedOnPress then openedOnPress = false return end
+			if suppressActivated then suppressActivated = false return end
 			win.toggle_menu(not main.Visible)
 		end))
 	end
