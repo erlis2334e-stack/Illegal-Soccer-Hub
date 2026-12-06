@@ -1,6 +1,6 @@
 # Coxter Hub
 
-Script de cliente para Roblox, versión indicada en el código fuente: **1.4.2**. Incluye interfaz en español e inglés.
+Script de cliente para Roblox, versión indicada en el código fuente: **1.4.3**. Incluye interfaz en español e inglés.
 
 ## Personalización
 - Nombre de la interfaz: **Coxter Hub**.
