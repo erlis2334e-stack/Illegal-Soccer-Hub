@@ -7,7 +7,8 @@ local SETTINGS_FILE = "coxter_ui.json"
 local DEFAULT_TOGGLE_KEY = "RightControl"
 local DISCORD_INVITE = "" -- vacío = sin ventana de invitación
 local DISCORD_INTERVAL = 900
-local OPEN_DRAG_THRESHOLD = 12 -- píxeles antes de considerar arrastre el botón CH
+local OPEN_DRAG_THRESHOLD = 30 -- píxeles reales (no dp): un toque en móvil se desliza 10-25 px sin querer
+local TAP_FALLBACK_DELAY = 0.12 -- segundos de espera a Activated antes de abrir por el toque directo
 -- Nombres de la versión anterior: solo se usan para cerrarla y migrar sus ajustes.
 local LEGACY = { global = "EzeUI", settings = "eze_ui.json" }
 
@@ -850,10 +851,20 @@ function library:window(props)
 				end
 			end
 		end))
-		-- El toque usa Activated, igual que el resto de botones; un arrastre no abre.
+		-- Activated es la vía principal; si no llega tras soltar un toque corto, se abre igual.
+		local lastActivated, pressAt = 0, 0
+		track(openBtn.InputBegan:Connect(function(i) if is_press(i) then pressAt = os.clock() end end))
 		track(openBtn.Activated:Connect(function()
+			lastActivated = os.clock()
 			if moved then return end
 			win.toggle_menu()
+		end))
+		track(uis.InputEnded:Connect(function(i)
+			if not (is_press(i) and same_pointer(press, i)) or moved or os.clock() - pressAt > 0.6 then return end
+			local released = os.clock()
+			task.delay(TAP_FALLBACK_DELAY, function()
+				if lastActivated < released - 0.05 and not moved then win.toggle_menu() end
+			end)
 		end))
 	end
 	-- Una posición guardada fuera de la pantalla dejaría el botón inalcanzable.
